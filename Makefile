@@ -3,7 +3,7 @@ MODULE := github.com/your-team/kvs
 CORS ?=           # e.g. make run CORS='*'  (only for the API-tool containers on :8090-:8092)
 export PATH := $(shell go env GOPATH)/bin:$(PATH)
 
-.PHONY: setup gen gen-rest gen-proto build run run2 demo check tools-up tools-down swagger-up swagger-down clean
+.PHONY: setup gen gen-rest gen-proto build run run2 demo check tools-up tools-down swagger-up swagger-down zip clean
 
 # One-time: record the code generators as Go tools (pinned in go.mod) and install them.
 setup:
@@ -19,6 +19,7 @@ gen: gen-rest gen-proto
 gen-rest:
 	mkdir -p gen/rest
 	go tool oapi-codegen -config api/oapi-codegen.yaml api/openapi.yaml
+	cp api/openapi.yaml internal/apidocs/openapi.yaml
 
 # Generate parking protobuf messages and gRPC stubs
 gen-proto:
@@ -58,5 +59,9 @@ tools-down:
 swagger-up: tools-up      # old names
 swagger-down: tools-down
 
+# Submission archive: proj.zip = repo.url, students.json, report.pdf, src/
+zip:
+	./etc/make-zip.sh
+
 clean:
-	rm -rf gen bin
+	rm -rf gen bin build internal/apidocs/openapi.yaml

@@ -21,6 +21,9 @@ func TestCORS(t *testing.T) {
 	if w.Code != http.StatusNoContent || called || !strings.Contains(w.Header().Get("Access-Control-Allow-Methods"), "PUT") || w.Header().Get("Access-Control-Allow-Origin") != "http://localhost:8091" {
 		t.Fatalf("invalid preflight: status=%d headers=%v handlerCalled=%v", w.Code, w.Header(), called)
 	}
+	if strings.Contains(w.Header().Get("Access-Control-Allow-Methods"), http.MethodPatch) {
+		t.Fatal("CORS advertises an unsupported method")
+	}
 	handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPut, "/v1/spaces/P01", nil))
 	if !called {
 		t.Fatal("actual request did not reach the handler")

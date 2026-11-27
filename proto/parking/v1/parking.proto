@@ -8,10 +8,10 @@ option go_package = "github.com/your-team/kvs/gen/parking/v1;parkingv1";
 service ParkingService {
   rpc ListSpaces(ListSpacesRequest) returns (stream ListSpacesResponse);
   rpc GetSpace(GetSpaceRequest) returns (GetSpaceResponse);
-  rpc AddSpace(AddSpaceRequest) returns (AddSpaceResponse);
-  rpc CreateSpacesBatch(stream CreateSpacesBatchRequest) returns (CreateSpacesBatchResponse);
+  rpc CreateSpace(CreateSpaceRequest) returns (CreateSpaceResponse);
+  // One request, one atomic batch command in Part II.
+  rpc CreateSpacesBatch(CreateSpacesBatchRequest) returns (CreateSpacesBatchResponse);
   rpc PutSpace(PutSpaceRequest) returns (PutSpaceResponse);
-  rpc PatchSpace(PatchSpaceRequest) returns (PatchSpaceResponse);
   rpc DeleteSpace(DeleteSpaceRequest) returns (DeleteSpaceResponse);
 
   rpc CreateReservation(CreateReservationRequest) returns (CreateReservationResponse);
@@ -82,14 +82,18 @@ message GetSpaceResponse {
 }
 
 //
-// 3. Add a parking space
+// 3. Create a parking space
 //
-message AddSpaceRequest {
+message CreateSpaceInput {
   string space_id = 1;
   SpaceType type = 2;
 }
 
-message AddSpaceResponse {
+message CreateSpaceRequest {
+  CreateSpaceInput space = 1;
+}
+
+message CreateSpaceResponse {
   ParkingSpace space = 1;
 }
 
@@ -160,22 +164,12 @@ message GetParkingStatsResponse {
   ParkingStats stats = 1;
 }
 
-// Partially update an existing parking space.
-// Unlike PutSpace, this operation never creates a new space.
-message PatchSpaceRequest {
-  string space_id = 1;
-  SpaceType type = 2;
-}
-
-message PatchSpaceResponse {
-  ParkingSpace space = 1;
-}
-
-// Stream parking-space requests and return one batch response.
+// Create all inputs together or fail the whole request; results preserve input order.
 // Part I returns dummy results without persisting changes.
 message CreateSpacesBatchRequest {
-  string space_id = 1;
-  SpaceType type = 2;
+  reserved 1, 2;
+  reserved "space_id", "type";
+  repeated CreateSpaceInput spaces = 3; // At least one item; IDs must be unique.
 }
 
 message CreateSpacesBatchResponse {

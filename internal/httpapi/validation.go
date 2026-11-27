@@ -6,7 +6,7 @@ import (
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/getkin/kin-openapi/openapi3filter"
 	"github.com/getkin/kin-openapi/routers/legacy"
-	"github.com/your-team/kvs/api"
+	api "github.com/your-team/kvs/internal/apidocs"
 )
 
 // Validate before decoding into Go structs: decoding alone cannot distinguish

@@ -19,10 +19,9 @@ The table states the intended stateful-service effects. In Part I, writes return
 | --- | --- |
 | ListSpaces | Read filtered spaces |
 | GetSpace | Read one space |
-| AddSpace | Create an available space |
+| CreateSpace | Create an available space |
 | CreateSpacesBatch | Create spaces as one batch |
 | PutSpace | Create/replace space configuration |
-| PatchSpace | Modify an existing space |
 | DeleteSpace | Delete an available space |
 | CreateReservation | Check eligibility/availability and reserve |
 | GetReservation | Read an active reservation |
@@ -44,9 +43,9 @@ Parameters: optional query type=REGULAR|ACCESSIBLE and status=AVAILABLE|RESERVED
 
 Parameters: none. Required request body: CreateSpaceRequest. Response: 201 with ParkingSpace. Errors: 400 invalid input, 409 existing space, 500, 503. The dummy existing-space trigger is P02; successful results are not stored.
 
-### POST /v1/spaces/batch - createSpacesBatch
+### POST /v1/spaces/groups - createSpacesBatch
 
-Parameters: none. Required request body: CreateSpacesBatchRequest containing at least one item. Response: 201 with CreateSpacesBatchResponse. Errors: 400 invalid/empty batch or duplicate IDs, 409 existing-space conflict, 500, 503. HTTP remains a single array-based request/reply even though the internal RPC uses client streaming.
+Parameters: none. Required request body: CreateSpacesBatchRequest containing at least one item. Response: 201 with CreateSpacesBatchResponse. Errors: 400 invalid/empty batch or duplicate IDs, 409 existing-space conflict, 500, 503. The complete group is submitted in one unary RPC, intended as one atomic batch command in Part II. Results preserve request order; no persistent group or group ID is created.
 
 ### GET /v1/spaces/{spaceId} - getSpace
 
@@ -54,11 +53,7 @@ Parameters: required path spaceId. Request body: none. Response: 200 with Parkin
 
 ### PUT /v1/spaces/{spaceId} - putSpace
 
-Parameters: required path spaceId. Required request body: UpdateSpaceRequest. Responses: 200 with ParkingSpace for replacement, or 201 with ParkingSpace for creation. Errors: 400 invalid input, 409 reserved-space type change, 500, 503. The intended operation is idempotent replacement. The dummy created flag is true only for P99.
-
-### PATCH /v1/spaces/{spaceId} - patchSpace
-
-Parameters: required path spaceId. Required request body: UpdateSpaceRequest. Response: 200 with ParkingSpace. Errors: 400 invalid input, 404 missing space, 409 reserved-space conflict, 500, 503. Unlike PUT, PATCH is not intended to create a missing space. Both methods currently edit only the type field.
+Parameters: required path spaceId. Required request body: UpdateSpaceRequest. Responses: 200 with ParkingSpace for replacement, or 201 with ParkingSpace for creation. Errors: 400 invalid input, 409 reserved-space type change, 500, 503. The required type is the complete writable configuration; status and reservation association are service-managed. Repeating the same configuration preserves the intended resource state. The dummy created flag is true only for P99; writes are not stored.
 
 ### DELETE /v1/spaces/{spaceId} - deleteSpace
 
@@ -113,11 +108,10 @@ The protobuf package is parking.v1 and the service is ParkingService. Each RPC h
 | REST operation | RPC | Shape |
 | --- | --- | --- |
 | GET /v1/spaces | ListSpaces | Server stream |
-| POST /v1/spaces | AddSpace | Unary |
-| POST /v1/spaces/batch | CreateSpacesBatch | Client stream |
+| POST /v1/spaces | CreateSpace | Unary |
+| POST /v1/spaces/groups | CreateSpacesBatch | Unary |
 | GET /v1/spaces/{spaceId} | GetSpace | Unary |
 | PUT /v1/spaces/{spaceId} | PutSpace | Unary |
-| PATCH /v1/spaces/{spaceId} | PatchSpace | Unary |
 | DELETE /v1/spaces/{spaceId} | DeleteSpace | Unary |
 | POST /v1/reservations | CreateReservation | Unary |
 | GET /v1/reservations/{reservationId} | GetReservation | Unary |
@@ -128,9 +122,9 @@ The protobuf package is parking.v1 and the service is ParkingService. Each RPC h
 
 ListSpacesRequest has optional type/status enum filters. Each streamed ListSpacesResponse contains one space. The server sends each match; the HTTP adapter receives until EOF and builds one JSON array. This is a finite result stream, not a subscription.
 
-Each CreateSpacesBatchRequest contains one space_id/type pair. The client sends all items, closes its sending side, and receives CreateSpacesBatchResponse with repeated spaces. The server checks every received item before returning success; its duplicate-ID map and result slice are request-local.
+CreateSpaceInput defines space_id/type. CreateSpaceRequest wraps one input; CreateSpacesBatchRequest carries repeated inputs. Both RPCs are unary with dedicated responses. The batch validates all inputs before returning spaces in request order. Its duplicate-ID map and result slice are request-local; Part II must execute the group as one atomic batch command.
 
-Get/DeleteSpace requests identify a space; Add/Put/Patch carry its ID and type. PutSpaceResponse also carries a created flag. Reservation requests carry a plate/permit/optional space ID or a reservation ID. GetParkingStatsRequest is empty. Success wrappers contain a space, reservation, or stats; delete/cancel replies are empty. Errors are gRPC statuses, not fields in these wrappers.
+Get/DeleteSpace requests identify a space; Put carries its ID/type, while CreateSpace wraps one shared creation input. PutSpaceResponse also carries a created flag. Reservation requests carry a plate/permit/optional space ID or a reservation ID. GetParkingStatsRequest is empty. Success wrappers contain a space, reservation, or stats; delete/cancel replies are empty. Errors are gRPC statuses, not fields in these wrappers.
 
 ### Mapping gRPC failures to HTTP
 
@@ -157,7 +151,7 @@ Spaces and reservations are separate resources because a space exists without a 
 
 ### Features we consider strongest
 
-**Bidirectional use of streaming patterns.** ListSpaces demonstrates server streaming and batch creation demonstrates client streaming. These handle variable-size operations while preserving familiar JSON arrays for REST clients. Batch validation rejects duplicates and conflicts before returning a successful batch, without claiming database atomicity.
+**Distinct list and group communication.** ListSpaces uses server streaming; group creation sends repeated inputs in one unary batch request. Batch validation rejects duplicates and conflicts before returning success. Part II will execute the whole group as one command; Part I does not store state.
 
 **End-to-end validation and error handling.** OpenAPI middleware checks requests before typed decoding. Domain errors returned by gRPC reach HTTP clients through a common status mapping and Problem Details writer. This keeps transport conversion consistent across operations.
 
@@ -175,8 +169,8 @@ Line numbers are approximate for the inspected version; function names identify 
 | HTTP adapter setup and error mapping | internal/httpapi/handlers.go:23, NewHTTPHandler; :52, httpStatusFromGRPC |
 | Request validation | internal/httpapi/validation.go:14, validateRequests |
 | List response stream | internal/grpcsvc/parking_server.go:72, ListSpaces; handlers.go:108 |
-| Batch request stream | internal/grpcsvc/parking_server.go:142, CreateSpacesBatch; handlers.go:402 |
-| Reservation dummy rules | internal/grpcsvc/parking_server.go:303, CreateReservation |
+| Unary group request | internal/grpcsvc/parking_server.go: CreateSpacesBatch; handlers.go: CreateSpacesBatch |
+| Reservation dummy rules | internal/grpcsvc/parking_server.go: CreateReservation |
 | Browser CORS support | cmd/server/main.go:116, withCORS; -cors-origin flag |
 | Integration and CORS tests | internal/httpapi/handlers_test.go:22; cmd/server/main_test.go:10 |
 | Two-process verification | etc/demo.sh; etc/check.sh; Makefile build/check targets |
@@ -188,7 +182,7 @@ In the submission, Swagger UI/Editor are embedded through internal/apidocs/spec.
 
 ### Verification performed
 
-REST/protobuf generation, go vet, Go tests, and executable build passed. HTTP integration tests use an in-memory gRPC server and cover validation, list/batch streams, common dummy failures, and Problem Details. Separate process checks ran the 40 demo cases against each of two servers: all 80 HTTP status checks passed. A reservation through node 2 returned R1001-n1, confirming forwarding to node 1.
+REST/protobuf generation, go vet, Go tests, and executable build passed. HTTP integration tests use an in-memory gRPC server and cover validation, list streaming and unary group creation, common dummy failures, and Problem Details. Process checks ran the 36 demo cases against each of two servers: all 72 HTTP status checks passed. A reservation through node 2 returned R1001-n1, confirming forwarding to node 1.
 
 Earlier live checks also exercised PUT CORS preflight, Problem Details media types/fields, and /docs, /editor, and /openapi.yaml. These are programmatic results; the report does not present them as screenshots or evidence of real booking correctness.
 
@@ -204,9 +198,7 @@ These limitations explain why a later GET need not reflect an earlier successful
 
 ### Known discrepancies and likely causes
 
-**Reserved-space PATCH behavior:** PatchSpace rejects P02 even when the requested type remains REGULAR, whereas the contract prohibits changing a reserved space's type. PutSpace allows that unchanged type. The likely cause is the unconditional P02 rejection in PatchSpace rather than a comparison with its dummy current type (parking_server.go:241).
-
-**Validation differs by entry point:** REST middleware validates schemas, but several unary RPC methods do not repeat those checks for direct gRPC callers. For example, AddSpace can echo an invalid enum/empty ID from a direct RPC request. Validation was concentrated in the REST adapter, with additional explicit checks mainly in the batch method. Complete internal validation remains missing.
+**Validation differs by entry point:** REST middleware validates schemas, but several unary RPC methods do not repeat those checks for direct gRPC callers. For example, CreateSpace can echo an invalid enum/empty ID from a direct RPC request. Validation was concentrated in the REST adapter, with additional explicit checks mainly in the batch method. Complete internal validation remains missing.
 
 **Fallback contract gap:** Unimplemented maps to HTTP 501, but OpenAPI does not list 501 for these operations. That mapper was retained as a fallback. The normal implemented-call checks did not trigger it.
 

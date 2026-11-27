@@ -106,15 +106,18 @@ paths:
                 $ref: '#/components/schemas/Problem'
 
 
-  /v1/spaces/batch:
+  /v1/spaces/groups:
     post:
       tags:
         - Parking Spaces
-      summary: Create multiple parking spaces
+      summary: Create a group of parking spaces atomically
       operationId: createSpacesBatch
       description: |
         Creates multiple parking spaces in a single request.
         Each item specifies a unique space ID and a space type.
+        All items succeed or the whole request fails; results follow input order.
+        No persistent group, group ID, or group-management resource is created.
+        Part II executes the request as one atomic batch command.
 
         Part I returns dummy responses without storing changes.
       requestBody:
@@ -208,7 +211,10 @@ paths:
         A new space is initially AVAILABLE.
 
         Changing the type of a RESERVED space is not allowed.
+        The request supplies the complete writable configuration (type).
+        Status and reservation association are managed by the service.
         Repeating a PUT with the same type leaves its state unchanged.
+        Part I returns dummy results without storing changes.
 
       parameters:
         - name: spaceId
@@ -245,66 +251,6 @@ paths:
                 $ref: '#/components/schemas/Problem'
         '409':
           description: Cannot change the type of a reserved space
-          content:
-            application/problem+json:
-              schema:
-                $ref: '#/components/schemas/Problem'
-        '503':
-          $ref: '#/components/responses/Problem'
-        '500':
-          description: Internal server error
-          content:
-            application/problem+json:
-              schema:
-                $ref: '#/components/schemas/Problem'
-
-
-    patch:
-      tags:
-        - Parking Spaces
-      summary: Partially update a parking space
-      operationId: patchSpace
-      description: |
-        Updates the type of an existing parking space.
-        Unlike PUT, PATCH never creates a new space.
-
-        Changing the type of a RESERVED space is not allowed.
-        In Part I this operation returns a dummy gRPC response.
-      parameters:
-        - name: spaceId
-          in: path
-          required: true
-          description: Unique identifier of the parking space
-          schema:
-            type: string
-          example: P01
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/UpdateSpaceRequest'
-      responses:
-        '200':
-          description: Parking space successfully updated
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ParkingSpace'
-        '400':
-          description: Invalid request
-          content:
-            application/problem+json:
-              schema:
-                $ref: '#/components/schemas/Problem'
-        '404':
-          description: Parking space not found
-          content:
-            application/problem+json:
-              schema:
-                $ref: '#/components/schemas/Problem'
-        '409':
-          description: Reserved parking space cannot be modified
           content:
             application/problem+json:
               schema:

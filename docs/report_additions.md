@@ -13,7 +13,7 @@ The central design decision is to separate the public interface from the interna
 
 ### Delivered in Part I
 
-Eleven REST operations are connected to eleven RPCs. ListSpaces uses server streaming; batch creation uses client streaming. Request validation, standardized error responses, browser CORS support, embedded Swagger tools, and automated verification support the communication infrastructure.
+Ten REST operations are connected to ten RPCs. ListSpaces uses server streaming; batch creation uses one unary RPC with repeated inputs. Request validation, standardized error responses, browser CORS support, embedded Swagger tools, and automated verification support the communication infrastructure.
 
 The service returns dummy data. No write modifies persistent parking state. The report distinguishes the intended domain rules from fixed demonstration cases throughout; it does not claim that a real parking allocator, expiration scheduler, or replicated system has been implemented.
 
@@ -22,7 +22,7 @@ The service returns dummy data. No write modifies persistent parking state. The 
 | Pages | Topic |
 | --- | --- |
 | 2-4 | Domain model, REST API, protobuf, and RPC shapes |
-| 5-7 | Request flow, batch/list streams, errors, and CORS |
+| 5-7 | Request flow, group creation/list streams, errors, and CORS |
 | 8 | Design rationale, presentation, and color choices |
 | 9-11 | Explanation of each project file |
 | 12-14 | Generation, verification, examples, and coverage |
@@ -64,7 +64,7 @@ The API describes one active reservation per license plate and a 30-minute reser
 | Automatic reservation | Always selects dummy P01 |
 | Reservation creation | Returns R1001 plus the processing node ID |
 
-There is no active-reservation lookup, real fallback search, timer, or saved status update. Statistics are fixed examples and are not derived from the three list items. In the current dummy PATCH method, P02 is rejected for any requested type; PUT permits the unchanged REGULAR type for P02. These are explicit demonstration cases, not a complete state machine.
+There is no active-reservation lookup, real fallback search, timer, or saved status update. Statistics are fixed examples and are not derived from the three list items. PUT permits the unchanged REGULAR type for reserved P02 and preserves its RESERVED status. These are explicit demonstration cases, not a complete state machine.
 
 <!-- page -->
 # Design decisions and visual presentation
@@ -77,9 +77,9 @@ This separation keeps the HTTP layer free of parking state. Later service behavi
 
 ### Why these resource boundaries?
 
-Spaces and reservations are distinct resources because a space can exist without a reservation, and a reservation has its own ID and lifecycle. Statistics is a separate read operation. Batch creation is an explicit endpoint because it accepts multiple space definitions as one public request and demonstrates internal client streaming.
+Spaces and reservations are distinct resources because a space can exist without a reservation, and a reservation has its own ID and lifecycle. Statistics is a separate read operation. Group creation is an explicit endpoint because it accepts multiple space definitions together. The internal batch RPC is unary and prepares one atomic batch command for Part II. No persistent group or group ID is introduced.
 
-PUT and PATCH overlap in their current body shape because the editable space configuration has only a type. Their existence semantics differ: PUT can create, while PATCH requires an existing space. Separate named RPC requests/responses keep each method understandable even when fields are similar.
+PUT is the sole configuration-update operation. It supplies the complete writable type, creates or replaces configuration, and preserves service-managed reservation state. Repeating the same request has the same intended effect; Part I still returns dummy results without storing changes.
 
 ### The idea of a clear interface with meaningful colors
 
@@ -133,16 +133,16 @@ With hasAccessiblePermit set to false, the server returns PermissionDenied. The 
 ### Submit a batch
 
 ```bash
-curl -i -X POST http://localhost:8080/v1/spaces/batch \
+curl -i -X POST http://localhost:8080/v1/spaces/groups \
   -H 'Content-Type: application/json' \
   -d '{"spaces":[{"spaceId":"P30","type":"REGULAR"},{"spaceId":"P31","type":"ACCESSIBLE"}]}'
 ```
 
-Expected status: 201 with a spaces array. The HTTP body is one JSON document; internally the handler sends two messages on a client stream. Duplicate IDs within a batch cause 400, and including P02 triggers 409.
+Expected status: 201 with a spaces array in request order. Internally, one unary RPC carries both creation inputs. Duplicate IDs cause 400, and including P02 triggers 409 for the whole request. No persistent group or group ID is created.
 
 ### Other useful checks
 
-GET /v1/spaces/missing returns 404. An invalid type on POST/PUT/PATCH returns 400. GET /v1/spaces?type=ACCESSIBLE&status=RESERVED returns an empty array for the fixed dataset. DELETE /v1/spaces/P02 returns 409. A successful delete returns 204 without a success body, but a later read does not prove deletion because no state changes are saved.
+GET /v1/spaces/missing returns 404. An invalid type on POST/PUT returns 400. GET /v1/spaces?type=ACCESSIBLE&status=RESERVED returns an empty array for the fixed dataset. DELETE /v1/spaces/P02 returns 409. A successful delete returns 204 without a success body, but a later read does not prove deletion because no state changes are saved.
 
 <!-- page -->
 # Coverage, evidence, and scope
@@ -155,7 +155,7 @@ GET /v1/spaces/missing returns 404. An invalid type on POST/PUT/PATCH returns 40
 | OpenAPI contract and operation IDs | api/openapi.yaml; generated REST interface |
 | Internal protobuf contract | proto/parking/v1/parking.proto |
 | Dedicated request and response messages | Separate messages for every RPC |
-| Variable-size operations using streams | ListSpaces and CreateSpacesBatch |
+| Variable-size operations | ListSpaces server stream; unary CreateSpacesBatch with repeated inputs |
 | Dummy gRPC responses | internal/grpcsvc/parking_server.go |
 | Stateless HTTP forwarding | internal/httpapi/handlers.go |
 | gRPC status errors and HTTP mapping | Shared error mapping and Problem Details writer |
@@ -166,7 +166,7 @@ GET /v1/spaces/missing returns 404. An invalid type on POST/PUT/PATCH returns 40
 
 ### Verification evidence and its limits
 
-The current application passed code generation, vet, tests, and build. The HTTP/gRPC integration tests use an in-memory gRPC transport. Separately, the 40 demo requests were exercised against each of two actual server processes: 80 HTTP status checks passed, and a reservation through node 2 returned node 1's ID.
+The current application passed code generation, vet, tests, and build. The HTTP/gRPC integration tests use an in-memory gRPC transport. Separately, the 36 demo requests were exercised against each of two actual server processes: 72 HTTP status checks passed, and a reservation through node 2 returned node 1's ID.
 
 Earlier checks of the error/CORS changes also verified Problem Details media types and fields, a live PUT preflight, and the embedded documentation routes. This report records those results from the work session. It does not contain fabricated screenshots or claim that a screenshot was captured for a check that only ran programmatically.
 

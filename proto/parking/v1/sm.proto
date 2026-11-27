@@ -1,0 +1,90 @@
+// PART II, STEP 1 — The state machine: its state and its commands.
+//
+// This is the running EXAMPLE (the key-value store); replace it with your own
+// service. Rules shown here:
+//   * the state machine has its OWN messages (State, Command, Result); the
+//     gRPC service converts its requests into commands (internal/grpcsvc)
+//   * ONE message, Command, describes every kind of command
+//   * a batch operation of the API (several ops, all or nothing) is ONE command
+//   * results are data (a code), not Go errors: every replica computes the same
+//   * Snapshot = the whole state, to save it and to load it again
+
+// Shown in the assignment PDF: §V, p. L
+syntax = "proto3";
+package kvs.v1;
+import "kvs/v1/kvs.proto"; // reused: Entry, KeyList, KeyRange, SortOrder
+option go_package = "github.com/your-team/kvs/gen/kvs/v1;kvsv1";
+
+// ---- State ----------------------------------------------------------------
+message State {
+  map<string, Entry> entries = 1;  // key -> entry (value + version)
+}
+message Snapshot {
+  State state = 1;
+  int64 applied = 2;               // commands applied to reach this state
+}
+
+// ---- Commands -------------------------------------------------------------
+message Command {
+  oneof kind {
+    Read read = 1;                 // a query: changes nothing
+    Write write = 2;               // 1..n mutations, all or nothing, in order
+  }
+}
+message Read {
+  oneof select {
+    string key = 1;                // exactly one key (NOT_FOUND if missing)
+    KeyList keys = 2;              // several keys (missing ones are skipped)
+    string prefix = 3;
+    KeyRange range = 4;            // [from, to)
+  }
+  SortOrder sort = 5;
+  int32 limit = 6;                 // 0 = no limit
+  bool keys_only = 7;
+  Entry start_after = 8;           // paging: only entries after this one
+}
+message Write {
+  repeated Mutation mutations = 1; // 1-100
+}
+message Mutation {
+  string key = 1;
+  oneof change {
+    string set = 2;
+    string append = 3;             // to "" if the key is missing
+    int64 increment = 4;           // from 0 if the key is missing
+    bool delete = 5;               // a missing key is not an error
+  }
+  Condition condition = 6;         // unset = always
+}
+message Condition {
+  oneof check {
+    int64 version = 1;             // the key is at this version; 0 = absent
+    bool exists = 2;               // the key exists (any version)
+  }
+}
+
+// ---- What a command returns -----------------------------------------------
+enum Code {
+  CODE_OK = 0;
+  CODE_NOT_FOUND = 1;              // -> gRPC NOT_FOUND           -> HTTP 404
+  CODE_FAILED_PRECONDITION = 2;    // -> gRPC FAILED_PRECONDITION -> HTTP 412
+  CODE_INVALID_ARGUMENT = 3;       // -> gRPC INVALID_ARGUMENT    -> HTTP 400
+}
+message Result {
+  Code code = 1;
+  string message = 2;              // why it failed (for people)
+  repeated Entry entries = 3;      // read: the matches, sorted
+  bool more = 4;                   // read: entries beyond `limit` exist
+  repeated Change changes = 5;     // write: one per mutation, in order
+  Conflict conflict = 6;           // FAILED_PRECONDITION: the failed condition
+}
+message Conflict {
+  int32 mutation = 1;              // its index in the Write
+  string key = 2;
+  optional int64 current = 3;      // the key's version now; unset = absent
+}
+message Change {
+  Entry entry = 1;                 // the entry after the mutation; unset if deleted
+  bool created = 2;                // the key did not exist before
+  bool deleted = 3;                // delete: the key existed
+}

@@ -2,7 +2,6 @@ package grpcsvc
 
 import (
 	"context"
-	"io"
 
 	parkingv1 "github.com/your-team/kvs/gen/parking/v1"
 
@@ -114,94 +113,67 @@ func (s *ParkingServer) ListSpaces(
 	return nil
 }
 
-// AddSpace returns a dummy newly created parking space.
-func (s *ParkingServer) AddSpace(
-	ctx context.Context,
-	req *parkingv1.AddSpaceRequest,
-) (*parkingv1.AddSpaceResponse, error) {
-	s.identifyServer(ctx)
-
-	if req.GetSpaceId() == "P02" {
-		return nil, status.Error(
-			codes.AlreadyExists,
-			"parking space already exists",
-		)
+// validateSpaceCreation is shared by single and batch creation.
+func validateSpaceCreation(input *parkingv1.CreateSpaceInput) error {
+	if input.GetSpaceId() == "" {
+		return status.Error(codes.InvalidArgument, "parking space ID is required")
 	}
-
-	space := &parkingv1.ParkingSpace{
-		SpaceId: req.GetSpaceId(),
-		Type:    req.GetType(),
-		Status:  parkingv1.SpaceStatus_SPACE_STATUS_AVAILABLE,
+	if input.GetType() != parkingv1.SpaceType_SPACE_TYPE_REGULAR &&
+		input.GetType() != parkingv1.SpaceType_SPACE_TYPE_ACCESSIBLE {
+		return status.Error(codes.InvalidArgument, "type must be REGULAR or ACCESSIBLE")
 	}
-
-	return &parkingv1.AddSpaceResponse{
-		Space: space,
-	}, nil
+	if input.GetSpaceId() == "P02" {
+		return status.Error(codes.AlreadyExists, "parking space already exists")
+	}
+	return nil
 }
 
-func (s *ParkingServer) CreateSpacesBatch(
-	stream grpc.ClientStreamingServer[parkingv1.CreateSpacesBatchRequest, parkingv1.CreateSpacesBatchResponse],
-) error {
-	ctx := stream.Context()
+func dummyCreatedSpace(input *parkingv1.CreateSpaceInput) *parkingv1.ParkingSpace {
+	return &parkingv1.ParkingSpace{
+		SpaceId: input.GetSpaceId(),
+		Type:    input.GetType(),
+		Status:  parkingv1.SpaceStatus_SPACE_STATUS_AVAILABLE,
+	}
+}
+
+// CreateSpace returns one dummy space; Part II will submit one single-creation command.
+func (s *ParkingServer) CreateSpace(
+	ctx context.Context,
+	req *parkingv1.CreateSpaceRequest,
+) (*parkingv1.CreateSpaceResponse, error) {
 	s.identifyServer(ctx)
-
-	seen := make(map[string]bool)
-	spaces := make([]*parkingv1.ParkingSpace, 0)
-
-	// Validate every item before returning a successful response.
-	for {
-		item, err := stream.Recv()
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			return err
-		}
-		id := item.GetSpaceId()
-
-		if id == "" {
-			return status.Error(
-				codes.InvalidArgument,
-				"parking space ID is required",
-			)
-		}
-
-		if item.GetType() != parkingv1.SpaceType_SPACE_TYPE_REGULAR &&
-			item.GetType() != parkingv1.SpaceType_SPACE_TYPE_ACCESSIBLE {
-			return status.Error(
-				codes.InvalidArgument,
-				"type must be REGULAR or ACCESSIBLE",
-			)
-		}
-
-		if seen[id] {
-			return status.Error(
-				codes.InvalidArgument,
-				"duplicate parking space ID in batch",
-			)
-		}
-		seen[id] = true
-
-		// Dummy conflict for an existing parking space.
-		if id == "P02" {
-			return status.Error(
-				codes.AlreadyExists,
-				"parking space already exists",
-			)
-		}
-
-		spaces = append(spaces, &parkingv1.ParkingSpace{
-			SpaceId: id,
-			Type:    item.GetType(),
-			Status:  parkingv1.SpaceStatus_SPACE_STATUS_AVAILABLE,
-		})
+	if err := validateSpaceCreation(req.GetSpace()); err != nil {
+		return nil, err
 	}
+	return &parkingv1.CreateSpaceResponse{Space: dummyCreatedSpace(req.GetSpace())}, nil
+}
 
-	if len(spaces) == 0 {
-		return status.Error(codes.InvalidArgument, "batch must contain at least one parking space")
+// CreateSpacesBatch validates the entire group before returning dummy results.
+// Part II must submit one batch command, not individual CreateSpace commands.
+func (s *ParkingServer) CreateSpacesBatch(
+	ctx context.Context,
+	req *parkingv1.CreateSpacesBatchRequest,
+) (*parkingv1.CreateSpacesBatchResponse, error) {
+	s.identifyServer(ctx)
+	if len(req.GetSpaces()) == 0 {
+		return nil, status.Error(codes.InvalidArgument, "batch must contain at least one parking space")
 	}
-	// Part I: no state is persisted.
-	return stream.SendAndClose(&parkingv1.CreateSpacesBatchResponse{Spaces: spaces})
+	seen := make(map[string]bool, len(req.GetSpaces()))
+	for _, input := range req.GetSpaces() {
+		if err := validateSpaceCreation(input); err != nil {
+			return nil, err
+		}
+		if seen[input.GetSpaceId()] {
+			return nil, status.Error(codes.InvalidArgument, "duplicate parking space ID in batch")
+		}
+		seen[input.GetSpaceId()] = true
+	}
+	spaces := make([]*parkingv1.ParkingSpace, 0, len(req.GetSpaces()))
+	for _, input := range req.GetSpaces() {
+		spaces = append(spaces, dummyCreatedSpace(input))
+	}
+	// No state is persisted in Part I; this is not an implementation of rollback.
+	return &parkingv1.CreateSpacesBatchResponse{Spaces: spaces}, nil
 }
 
 // PutSpace returns a dummy created or updated parking space.
@@ -235,42 +207,6 @@ func (s *ParkingServer) PutSpace(
 	return &parkingv1.PutSpaceResponse{
 		Space:   space,
 		Created: created,
-	}, nil
-}
-
-func (s *ParkingServer) PatchSpace(
-	ctx context.Context,
-	req *parkingv1.PatchSpaceRequest,
-) (*parkingv1.PatchSpaceResponse, error) {
-	s.identifyServer(ctx)
-
-	// Part I: dummy responses only; no persistent changes.
-	if req.GetSpaceId() == "missing" {
-		return nil, status.Error(codes.NotFound, "parking space not found")
-	}
-
-	if req.GetSpaceId() == "P02" {
-		return nil, status.Error(
-			codes.FailedPrecondition,
-			"cannot modify a reserved parking space",
-		)
-	}
-
-	if req.GetType() == parkingv1.SpaceType_SPACE_TYPE_UNSPECIFIED {
-		return nil, status.Error(
-			codes.InvalidArgument,
-			"parking space type is required",
-		)
-	}
-
-	space := &parkingv1.ParkingSpace{
-		SpaceId: req.GetSpaceId(),
-		Type:    req.GetType(),
-		Status:  parkingv1.SpaceStatus_SPACE_STATUS_AVAILABLE,
-	}
-
-	return &parkingv1.PatchSpaceResponse{
-		Space: space,
 	}, nil
 }
 

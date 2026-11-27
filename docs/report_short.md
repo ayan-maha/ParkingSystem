@@ -37,11 +37,10 @@ REST is the public HTTP interface used by curl and Swagger UI. `api/openapi.yaml
 | HTTP operation | RPC | Success | RPC shape |
 | --- | --- | --- | --- |
 | GET /v1/spaces | ListSpaces | 200 | Server stream |
-| POST /v1/spaces | AddSpace | 201 | Unary |
-| POST /v1/spaces/batch | CreateSpacesBatch | 201 | Client stream |
+| POST /v1/spaces | CreateSpace | 201 | Unary |
+| POST /v1/spaces/groups | CreateSpacesBatch | 201 | Unary |
 | GET /v1/spaces/{spaceId} | GetSpace | 200 | Unary |
 | PUT /v1/spaces/{spaceId} | PutSpace | 200 / 201 | Unary |
-| PATCH /v1/spaces/{spaceId} | PatchSpace | 200 | Unary |
 | DELETE /v1/spaces/{spaceId} | DeleteSpace | 204 | Unary |
 | POST /v1/reservations | CreateReservation | 201 | Unary |
 | GET /v1/reservations/{reservationId} | GetReservation | 200 | Unary |
@@ -50,7 +49,7 @@ REST is the public HTTP interface used by curl and Swagger UI. `api/openapi.yaml
 
 ### Request validation and method semantics
 
-Listing accepts optional type and status filters. Creating a space requires spaceId and type. PUT/PATCH accept a type: PUT can create or replace, while PATCH only modifies an existing space. In the dummy implementation, PUT uses P99 for its creation case and PATCH rejects `missing`.
+Listing accepts optional type and status filters. Creating a space requires spaceId and type. PUT requires the complete writable configuration (type), creates or replaces the identified space, and preserves service-managed reservation state. The intended operation is idempotent; in the dummy implementation P99 illustrates creation without storing changes.
 
 Creating a reservation requires licensePlate and hasAccessiblePermit. The boolean may be false, but it must be present. spaceId is optional: present means manual assignment, absent means automatic assignment. Batch creation accepts a nonempty spaces array. DELETE success returns 204 with no body.
 
@@ -88,11 +87,11 @@ message ListSpacesResponse { ParkingSpace space = 1; }
 
 The server filters its fixed examples and calls Send once per matching space. The HTTP handler receives messages until io.EOF, collects them, and returns one JSON array. No matches produces `[]`. The stream is finite; it does not watch future changes. A repeated field is unnecessary because each streamed reply already represents one space.
 
-### Client streaming: CreateSpacesBatch
+### Unary group creation: CreateSpacesBatch
 
-The REST client still sends one JSON array. Internally, the handler opens one RPC stream and sends one request per space, then uses CloseAndRecv to obtain the result. The server receives until EOF, validates IDs/types/duplicates, and uses SendAndClose to return one reply containing a repeated spaces list. P02 triggers an existing-space conflict; an empty stream is invalid.
+POST /v1/spaces/groups accepts a nonempty spaces array. The adapter sends all items together in one CreateSpacesBatchRequest. CreateSpaceInput defines the shared ID/type fields: CreateSpaceRequest wraps one input, while the batch request contains repeated inputs. Both RPCs have dedicated request and response messages.
 
-The server returns success only after validating the batch. Its temporary slice and duplicate-detection map are request-local data, not persistent state. No database transaction is performed. Streaming demonstrates variable-size communication without changing the REST request/response shapes.
+The service validates the entire request before constructing a successful response. Empty inputs, invalid IDs/types and duplicate IDs fail with InvalidArgument; P02 simulates an existing-space conflict with AlreadyExists. Results preserve request order. A one-item group is valid. The endpoint creates no persistent group, group ID or group-management resource. Part I stores nothing; Part II must use one batch command for all-or-nothing execution, separate from the single-creation command.
 
 ### A request through both layers
 
@@ -131,7 +130,7 @@ api/spec.go embeds the contract and Swagger HTML; docs.html and editor.html expo
 
 OpenAPI describes public HTTP communication, while protobuf describes internal service calls. The adapter translates between them and keeps browser concerns outside the service. Generated interfaces catch signature mismatches; integration tests exercise the complete boundary.
 
-Spaces and reservations are separate resources because spaces exist independently of bookings. PUT may create or replace a space, while PATCH requires an existing space. Batch creation and list streaming demonstrate variable-size RPC communication. All temporary batch data remains local to the request.
+Spaces and reservations are separate resources because spaces exist independently of bookings. PUT creates or replaces the writable configuration of the identified space. Batch creation and list streaming demonstrate variable-size RPC communication. All temporary batch data remains local to the request.
 
 <!-- page -->
 
@@ -163,7 +162,7 @@ make setup       # install Go generators; protoc must be available
 make build       # generate REST/protobuf, tidy, vet, test, build
 make run         # start node 1
 make run2        # start node 2, forwarding to node 1
-make demo        # 80 status checks on default ports
+make demo        # 72 status checks on default ports
 make check       # temporary two-node build/integration checks
 ```
 
@@ -171,6 +170,6 @@ OpenAPI produces rest.gen.go; protoc produces the protobuf messages and gRPC int
 
 ### Verification and limits
 
-Generation, go vet, Go tests, and the build passed. All 80 demo status checks passed across two actual processes; a request through node 2 returned R1001-n1. Separate checks exercised Problem Details, live PUT CORS preflight, and documentation routes. These establish communication and dummy behavior, not durable booking correctness.
+Generation, go vet, Go tests, and the build passed. All 72 demo status checks passed across two actual processes; a request through node 2 returned R1001-n1. Separate checks exercised Problem Details, live PUT CORS preflight, and documentation routes. These establish communication and dummy behavior, not durable booking correctness.
 
 These checks validate API communication, request conversion, fixed error cases, and cross-node forwarding. Persistent booking correctness, actual expiration, replication, and consensus remain outside the implemented Part I scope.

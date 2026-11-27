@@ -22,8 +22,8 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/reflection"
 
-	"github.com/your-team/kvs/api"
 	parkingv1 "github.com/your-team/kvs/gen/parking/v1"
+	api "github.com/your-team/kvs/internal/apidocs"
 	"github.com/your-team/kvs/internal/grpcsvc"
 	"github.com/your-team/kvs/internal/httpapi"
 )
@@ -120,7 +120,7 @@ func withCORS(origin string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("Access-Control-Allow-Origin", origin)
-		h.Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
+		h.Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
 		h.Set("Access-Control-Allow-Headers", "Content-Type, If-Match")
 		h.Set("Access-Control-Expose-Headers", "ETag") // let browser tools read it
 		if r.Method == http.MethodOptions {            // preflight

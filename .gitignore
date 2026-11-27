@@ -1,3 +1,7 @@
 bin/
 # Generated code: commit it if you prefer, but always regenerate after editing the spec/.proto
 gen/
+# Copied from api/openapi.yaml by `make gen-rest` so it can be embedded.
+internal/apidocs/openapi.yaml
+# Built by `make zip`.
+build/

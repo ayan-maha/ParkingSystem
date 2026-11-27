@@ -1,4 +1,3 @@
-
 #!/usr/bin/env bash
 set -euo pipefail
 
@@ -102,28 +101,28 @@ run_suite() {
         '{"spaceId":"P02","type":"REGULAR"}'
 
     # BATCH ג€” create multiple parking spaces
-    run_test "Create spaces batch" 201 "$base" \
-        POST "/v1/spaces/batch" \
+    run_test "Create group of spaces" 201 "$base" \
+        POST "/v1/spaces/groups" \
         '{"spaces":[{"spaceId":"P30","type":"REGULAR"},{"spaceId":"P31","type":"ACCESSIBLE"}]}'
 
     # BATCH ג€” empty request
     run_test "Empty batch" 400 "$base" \
-        POST "/v1/spaces/batch" \
+        POST "/v1/spaces/groups" \
         '{"spaces":[]}'
 
     # BATCH ג€” duplicate IDs
     run_test "Duplicate IDs in batch" 400 "$base" \
-        POST "/v1/spaces/batch" \
+        POST "/v1/spaces/groups" \
         '{"spaces":[{"spaceId":"P30","type":"REGULAR"},{"spaceId":"P30","type":"ACCESSIBLE"}]}'
 
     # BATCH ג€” invalid type
     run_test "Invalid type in batch" 400 "$base" \
-        POST "/v1/spaces/batch" \
+        POST "/v1/spaces/groups" \
         '{"spaces":[{"spaceId":"P30","type":"INVALID"}]}'
 
     # BATCH ג€” existing parking space
     run_test "Existing space in batch" 409 "$base" \
-        POST "/v1/spaces/batch" \
+        POST "/v1/spaces/groups" \
         '{"spaces":[{"spaceId":"P30","type":"REGULAR"},{"spaceId":"P02","type":"ACCESSIBLE"}]}'
 
     # PUT ג€” update space
@@ -148,26 +147,6 @@ run_suite() {
     run_test "Update reserved space" 409 "$base" \
         PUT "/v1/spaces/P02" \
         '{"type":"ACCESSIBLE"}'
-
-    # PATCH ג€” successfully update an existing space
-    run_test "Patch available space" 200 "$base" \
-        PATCH "/v1/spaces/P01" \
-        '{"type":"ACCESSIBLE"}'
-
-    # PATCH ג€” nonexistent space
-    run_test "Patch missing space" 404 "$base" \
-        PATCH "/v1/spaces/missing" \
-        '{"type":"REGULAR"}'
-
-    # PATCH ג€” cannot modify reserved space
-    run_test "Patch reserved space" 409 "$base" \
-        PATCH "/v1/spaces/P02" \
-        '{"type":"ACCESSIBLE"}'
-
-    # PATCH ג€” invalid space type
-    run_test "Patch invalid type" 400 "$base" \
-        PATCH "/v1/spaces/P01" \
-        '{"type":"INVALID"}'
 
     # DELETE ג€” available space
     run_test "Delete available space" 204 "$base" \

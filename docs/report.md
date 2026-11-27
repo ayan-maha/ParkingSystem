@@ -13,7 +13,7 @@ The central design decision is to separate the public interface from the interna
 
 ### Delivered in Part I
 
-Eleven REST operations are connected to eleven RPCs. ListSpaces uses server streaming; batch creation uses client streaming. Request validation, standardized error responses, browser CORS support, embedded Swagger tools, and automated verification support the communication infrastructure.
+Ten REST operations are connected to ten RPCs. ListSpaces uses server streaming; batch creation uses one unary RPC with repeated inputs. Request validation, standardized error responses, browser CORS support, embedded Swagger tools, and automated verification support the communication infrastructure.
 
 The service returns dummy data. No write modifies persistent parking state. The report distinguishes the intended domain rules from fixed demonstration cases throughout; it does not claim that a real parking allocator, expiration scheduler, or replicated system has been implemented.
 
@@ -22,7 +22,7 @@ The service returns dummy data. No write modifies persistent parking state. The 
 | Pages | Topic |
 | --- | --- |
 | 2-4 | Domain model, REST API, protobuf, and RPC shapes |
-| 5-7 | Request flow, batch/list streams, errors, and CORS |
+| 5-7 | Request flow, group creation/list streams, errors, and CORS |
 | 8 | Design rationale, presentation, and color choices |
 | 9-11 | Explanation of each project file |
 | 12-14 | Generation, verification, examples, and coverage |
@@ -65,7 +65,7 @@ The API describes one active reservation per license plate and a 30-minute reser
 | Automatic reservation | Always selects dummy P01 |
 | Reservation creation | Returns R1001 plus the processing node ID |
 
-There is no active-reservation lookup, real fallback search, timer, or saved status update. Statistics are fixed examples and are not derived from the three list items. In the current dummy PATCH method, P02 is rejected for any requested type; PUT permits the unchanged REGULAR type for P02. These are explicit demonstration cases, not a complete state machine.
+There is no active-reservation lookup, real fallback search, timer, or saved status update. Statistics are fixed examples and are not derived from the three list items. PUT permits the unchanged REGULAR type for reserved P02 and preserves its RESERVED status. These are explicit demonstration cases, not a complete state machine.
 
 <!-- page -->
 
@@ -80,11 +80,10 @@ All RPC names below belong to `parking.v1.ParkingService`.
 | HTTP method and path | RPC | Success | RPC shape |
 | --- | --- | --- | --- |
 | GET /v1/spaces | ListSpaces | 200 | Server stream |
-| POST /v1/spaces | AddSpace | 201 | Unary |
-| POST /v1/spaces/batch | CreateSpacesBatch | 201 | Client stream |
+| POST /v1/spaces | CreateSpace | 201 | Unary |
+| POST /v1/spaces/groups | CreateSpacesBatch | 201 | Unary |
 | GET /v1/spaces/{spaceId} | GetSpace | 200 | Unary |
 | PUT /v1/spaces/{spaceId} | PutSpace | 200 / 201 | Unary |
-| PATCH /v1/spaces/{spaceId} | PatchSpace | 200 | Unary |
 | DELETE /v1/spaces/{spaceId} | DeleteSpace | 204 | Unary |
 | POST /v1/reservations | CreateReservation | 201 | Unary |
 | GET /v1/reservations/{reservationId} | GetReservation | 200 | Unary |
@@ -99,9 +98,9 @@ All RPC names below belong to `parking.v1.ParkingService`.
 
 `ParkingStats` contains total, available, reserved, regular, and accessible space counts. The Part I server returns fixed statistics; these are not calculated from the list endpoint.
 
-### PUT and PATCH
+### PUT
 
-Both currently accept a space type. PUT represents creation or replacement and can return 201 for creation or 200 for an update. PATCH represents changing an existing space and can return 404. In the dummy implementation, PUT returns its creation case for P99; PATCH returns its missing case for the identifier `missing`.
+PUT supplies the complete writable configuration: the required space type. The path identifies the space; status and reservation association are service-managed. PUT creates a missing space (201) or replaces existing configuration (200). Repeating it preserves the intended resource state. Reserved spaces retain their status and cannot change type. In Part I, P99 illustrates creation; results are not stored.
 
 ### Validation
 
@@ -148,9 +147,11 @@ One request produces zero or more response messages. The server calls `Send()` o
 
 The REST handler collects this finite stream into one JSON array. No matching spaces produces `[]`. This is not a subscription to future changes, and the REST response itself is not streamed item by item.
 
-### Client streaming: creating a batch
+### Unary group creation: CreateSpacesBatch
 
-CreateSpacesBatch receives a stream of requests and returns one response. Each request contains one space ID and type. Its response uses `repeated ParkingSpace spaces = 1` because that single response contains all results. This demonstrates the template's streaming pattern for a variable number of items.
+POST /v1/spaces/groups accepts a nonempty spaces array. The adapter sends all items together in one CreateSpacesBatchRequest. CreateSpaceInput defines the shared ID/type fields: CreateSpaceRequest wraps one input, while the batch request contains repeated inputs. Both RPCs have dedicated request and response messages.
+
+The service validates the entire request before constructing a successful response. Empty inputs, invalid IDs/types and duplicate IDs fail with InvalidArgument; P02 simulates an existing-space conflict with AlreadyExists. Results preserve request order. A one-item group is valid. The endpoint creates no persistent group, group ID or group-management resource. Part I stores nothing; Part II must use one batch command for all-or-nothing execution, separate from the single-creation command.
 
 <!-- page -->
 
@@ -214,27 +215,23 @@ REST handler                     gRPC server
 
 The handler accumulates results before returning. If receiving a message fails, it returns the error rather than a successful partial array. This keeps the REST success body consistent with its array schema.
 
-### CreateSpacesBatch: adapting a JSON list to a stream
-
-The REST input remains one JSON object containing an array:
+### CreateSpacesBatch: one complete group in one RPC
 
 ```json
-{"spaces":[
-  {"spaceId":"P30","type":"REGULAR"},
-  {"spaceId":"P31","type":"ACCESSIBLE"}
-]}
+{"spaces":[{"spaceId":"P30","type":"REGULAR"},
+           {"spaceId":"P31","type":"ACCESSIBLE"}]}
 ```
 
-1. OpenAPI validation checks the JSON structure and item schemas. The handler also checks that a nonempty batch exists and converts the types to protobuf enums.
-2. The handler opens CreateSpacesBatch and calls `Send()` for each item. P30 and P31 are separate messages on the same RPC stream.
-3. The gRPC server receives messages until `io.EOF`. It rejects empty IDs, invalid types, duplicate IDs within the batch, and the fixed P02 existing-space conflict.
-4. A request-local `seen` map detects duplicates. It is temporary validation data, not persistent parking state. The server builds a temporary slice of dummy results.
-5. After a nonempty stream completes successfully, the server calls `SendAndClose()` with one response containing all spaces. It does not return a successful partial batch.
-6. The client obtains this response through `CloseAndRecv()`. If the server rejects an item early and Send reports EOF, the handler receives the server's final status. Success becomes HTTP 201 with a `spaces` array.
+1. POST /v1/spaces/groups validates the JSON body and converts each item into CreateSpaceInput.
+2. The adapter invokes unary CreateSpacesBatch once with the complete repeated inputs.
+3. The service rejects an empty group, missing/invalid inputs, duplicate IDs, or the dummy P02 existing-space conflict. An error returns no partial result.
+4. After validation, one response contains all created spaces in request order. REST returns 201 with a spaces array.
 
-### What the streaming choice demonstrates
+Single creation remains POST /v1/spaces through CreateSpace, returning one ParkingSpace. Both RPCs share creation-input validation. Groups are request-scoped: there is no saved group or group identifier.
 
-Unary calls with repeated fields could represent these operations too. The selected design exercises both stream directions for variable-size operations. HTTP clients keep simple JSON requests and responses while the internal interface demonstrates gRPC streams. The batch result is validation-before-success, not a database transaction: nothing is committed or rolled back in Part I.
+### Atomicity and the Part I boundary
+
+Part II will map single creation and batch creation to separate command variants. A whole group must execute as one atomic batch command. Part I only validates requests and constructs dummy responses: it has no stored changes to commit or roll back. ListSpaces remains the only streaming RPC.
 
 <!-- page -->
 
@@ -264,7 +261,7 @@ OpenAPI validation and strict decoding failures return 400. `writeParkingError` 
 
 ### CORS: browser permission between origins
 
-Origins include scheme, host, and port. Swagger UI at localhost:8091 and the API at localhost:8080 have different origins. The `withCORS` helper can add Access-Control-Allow-Origin and allowed-method/header responses so the browser permits the call. It handles OPTIONS preflight requests with HTTP 204 and allows GET, POST, PUT, PATCH, DELETE, and OPTIONS.
+Origins include scheme, host, and port. Swagger UI at localhost:8091 and the API at localhost:8080 have different origins. The `withCORS` helper can add Access-Control-Allow-Origin and allowed-method/header responses so the browser permits the call. It handles OPTIONS preflight requests with HTTP 204 and allows GET, POST, PUT, DELETE, and OPTIONS.
 
 `-cors-origin` selects an allowed origin; empty disables CORS headers. `make run CORS='*'` permits any origin for development. The existing header lists also include If-Match and expose ETag, although parking handlers do not implement those features. CORS is not authentication and does not control gRPC calls or curl. The embedded /docs page uses the API's own origin.
 
@@ -286,9 +283,9 @@ This separation keeps the HTTP layer free of parking state. Later service behavi
 
 ### Why these resource boundaries?
 
-Spaces and reservations are distinct resources because a space can exist without a reservation, and a reservation has its own ID and lifecycle. Statistics is a separate read operation. Batch creation is an explicit endpoint because it accepts multiple space definitions as one public request and demonstrates internal client streaming.
+Spaces and reservations are distinct resources because a space can exist without a reservation, and a reservation has its own ID and lifecycle. Statistics is a separate read operation. Group creation is an explicit endpoint because it accepts multiple space definitions together. The internal batch RPC is unary and prepares one atomic batch command for Part II. No persistent group or group ID is introduced.
 
-PUT and PATCH overlap in their current body shape because the editable space configuration has only a type. Their existence semantics differ: PUT can create, while PATCH requires an existing space. Separate named RPC requests/responses keep each method understandable even when fields are similar.
+PUT is the sole configuration-update operation. It supplies the complete writable type, creates or replaces configuration, and preserves service-managed reservation state. Repeating the same request has the same intended effect; Part I still returns dummy results without storing changes.
 
 ### The idea of a clear interface with meaningful colors
 
@@ -333,7 +330,7 @@ Hosts Swagger Editor with editing and preview. It loads the specification and su
 
 ### proto/parking/v1/parking.proto
 
-The internal API contract. Declares ParkingService, its 11 RPCs, SpaceType/SpaceStatus enums, resource messages, and a dedicated request/response message for each method. Declares server streaming for ListSpaces and client streaming for CreateSpacesBatch. This is source code for generation, not the generated stub itself.
+The internal API contract. Declares ParkingService, its 10 RPCs, SpaceType/SpaceStatus enums, resource messages, and a dedicated request/response message for each method. Declares server streaming for ListSpaces and unary repeated inputs for CreateSpacesBatch. This is source code for generation, not the generated stub itself.
 
 ### gen/rest/rest.gen.go (generated)
 
@@ -363,7 +360,7 @@ Tests the CORS helper. An OPTIONS preflight must receive 204, include the config
 
 The handwritten adapter between HTTP and gRPC. `Handlers` holds a ParkingServiceClient, not a parking database. NewHTTPHandler creates the strict generated server and wraps its mux with validation. Every operation translates its REST input, invokes an RPC, and returns the corresponding generated success response.
 
-ListSpaces receives a stream and builds a JSON array. CreateSpacesBatch sends a stream and receives a result array. PutSpace checks the RPC's `created` flag to select HTTP 200 or 201. DeleteSpace and CancelReservation return 204 with no success body. Conversion helpers translate protobuf enums, optional reservation IDs, and RFC3339 timestamps to REST models. The error mapping and Problem Details writer live here too.
+ListSpaces receives a stream and builds a JSON array. CreateSpacesBatch sends one request with repeated creation inputs and receives a result array. PutSpace checks the RPC's `created` flag to select HTTP 200 or 201. DeleteSpace and CancelReservation return 204 with no success body. Conversion helpers translate protobuf enums, optional reservation IDs, and RFC3339 timestamps to REST models. The error mapping and Problem Details writer live here too.
 
 ### internal/httpapi/validation.go
 
@@ -371,7 +368,7 @@ Loads the embedded OpenAPI document, removes its server-address restrictions for
 
 ### internal/httpapi/handlers_test.go
 
-Exercises the full HTTP adapter against a real in-memory gRPC server using bufconn. Tests include list filtering and empty streams, batch streaming, conflicts, invalid enums, missing/null/malformed bodies, required permit presence, empty identifiers/plates, successful reservation origin, and Problem Details shape/media type. These are integration tests within one test process; they are distinct from the two-process demo.
+Exercises the full HTTP adapter against a real in-memory gRPC server using bufconn. Tests include list filtering and empty streams, unary group creation, conflicts, invalid enums, missing/null/malformed bodies, required permit presence, empty identifiers/plates, successful reservation origin, and Problem Details shape/media type. These are integration tests within one test process; they are distinct from the two-process demo.
 
 ### internal/grpcsvc/parking_server.go
 
@@ -383,6 +380,10 @@ Listing returns P01/P02/P15 and applies filters. Batch creation checks all recei
 
 # 11. File reference: tooling and supporting files
 
+### internal/grpcsvc/parking_server_test.go
+
+Tests shared creation validation through both dedicated RPC methods, including missing inputs, unknown enums, existing IDs, duplicate group IDs, failing last items, one-item groups and request-order results. An error must return no partial result. These dummy tests do not establish persistent rollback.
+
 ### Makefile
 
 Coordinates setup, generation, checks, and running. `setup` records/installs the Go generators and checks for protoc; it cannot install protoc itself. `gen-rest` runs oapi-codegen and `gen-proto` runs protoc with Go plugins. `build` generates code, tidies dependencies, runs vet/tests, and builds the server. `run` builds and starts node 1; `run2` uses the existing binary and targets node 1. Other targets run demos, optional Docker tools, and clean generated/build outputs. The recipes assume Unix-style shell utilities.
@@ -393,7 +394,7 @@ go.mod declares module `github.com/your-team/kvs`, Go 1.26.0, generator tools, a
 
 ### etc/demo.sh
 
-A Bash script containing 40 request cases, run against both default HTTP nodes for 80 status checks. Covers every REST operation plus common validation, permission, missing-resource, and conflict paths. Each case uses curl, prints the body/status, and fails if the status differs. It expects both nodes to be running; its principal assertions are status codes.
+A Bash script containing 36 request cases, run against both default HTTP nodes for 72 status checks. Covers every REST operation plus common validation, permission, missing-resource, and conflict paths. Each case uses curl, prints the body/status, and fails if the status differs. It expects both nodes to be running; its principal assertions are status codes.
 
 ### etc/check.sh
 
@@ -442,7 +443,7 @@ make setup       # install/record Go generators; protoc required
 make build       # generate, tidy, vet, test, build
 make run         # node 1: HTTP 8080, gRPC 50051
 make run2        # node 2: HTTP 8081, target node 1
-make demo        # run the 80 default-port status checks
+make demo        # run the 72 default-port status checks
 make check       # build + temporary two-node verification
 ```
 
@@ -450,7 +451,7 @@ These Make/Bash workflows need a suitable shell and utilities. On Windows, the s
 
 ### Verification completed for the current code
 
-REST/protobuf generation, go vet, go test ./..., and executable build passed. All 80 demo cases passed against two actual server processes after the API cleanup. A separate reservation request through node 2 confirmed the node-1 ID. CORS preflight, embedded documentation routes, and Problem Details responses were also checked during the earlier verification of those changes. These checks demonstrate communication and dummy response behavior, not durable state correctness.
+REST/protobuf generation, go vet, go test ./..., and executable build passed. All 72 demo cases passed against two actual server processes after the API cleanup. A separate reservation request through node 2 confirmed the node-1 ID. CORS preflight, embedded documentation routes, and Problem Details responses were also checked during the earlier verification of those changes. These checks demonstrate communication and dummy response behavior, not durable state correctness.
 
 ### What Part I deliberately leaves unimplemented
 
@@ -460,7 +461,7 @@ There is no persistent parking state, actual creation/deletion/allocation, activ
 
 **REST contract:** HTTP paths, methods, models, and statuses. **RPC contract:** named methods and protobuf messages. **Client stub:** generated proxy that sends RPCs. **Server implementation:** handwritten methods producing dummy results.
 
-**Unary:** one request and one reply. **Server stream:** one request and multiple replies. **Client stream:** multiple requests and one reply. **repeated:** a list inside one message. **io.EOF:** no more messages to receive.
+**Unary:** one request and one reply. **Server stream:** one request and multiple replies. **repeated:** a list inside one message. **io.EOF:** no more messages to receive.
 
 The design separates public HTTP concerns from internal service behavior while keeping the entire implementation within Part I.
 
@@ -500,16 +501,16 @@ With hasAccessiblePermit set to false, the server returns PermissionDenied. The 
 ### Submit a batch
 
 ```bash
-curl -i -X POST http://localhost:8080/v1/spaces/batch \
+curl -i -X POST http://localhost:8080/v1/spaces/groups \
   -H 'Content-Type: application/json' \
   -d '{"spaces":[{"spaceId":"P30","type":"REGULAR"},{"spaceId":"P31","type":"ACCESSIBLE"}]}'
 ```
 
-Expected status: 201 with a spaces array. The HTTP body is one JSON document; internally the handler sends two messages on a client stream. Duplicate IDs within a batch cause 400, and including P02 triggers 409.
+Expected status: 201 with a spaces array in request order. Internally, one unary RPC carries both creation inputs. Duplicate IDs cause 400, and including P02 triggers 409 for the whole request. No persistent group or group ID is created.
 
 ### Other useful checks
 
-GET /v1/spaces/missing returns 404. An invalid type on POST/PUT/PATCH returns 400. GET /v1/spaces?type=ACCESSIBLE&status=RESERVED returns an empty array for the fixed dataset. DELETE /v1/spaces/P02 returns 409. A successful delete returns 204 without a success body, but a later read does not prove deletion because no state changes are saved.
+GET /v1/spaces/missing returns 404. An invalid type on POST/PUT returns 400. GET /v1/spaces?type=ACCESSIBLE&status=RESERVED returns an empty array for the fixed dataset. DELETE /v1/spaces/P02 returns 409. A successful delete returns 204 without a success body, but a later read does not prove deletion because no state changes are saved.
 
 <!-- page -->
 
@@ -523,7 +524,7 @@ GET /v1/spaces/missing returns 404. An invalid type on POST/PUT/PATCH returns 40
 | OpenAPI contract and operation IDs | api/openapi.yaml; generated REST interface |
 | Internal protobuf contract | proto/parking/v1/parking.proto |
 | Dedicated request and response messages | Separate messages for every RPC |
-| Variable-size operations using streams | ListSpaces and CreateSpacesBatch |
+| Variable-size operations | ListSpaces server stream; unary CreateSpacesBatch with repeated inputs |
 | Dummy gRPC responses | internal/grpcsvc/parking_server.go |
 | Stateless HTTP forwarding | internal/httpapi/handlers.go |
 | gRPC status errors and HTTP mapping | Shared error mapping and Problem Details writer |
@@ -534,7 +535,7 @@ GET /v1/spaces/missing returns 404. An invalid type on POST/PUT/PATCH returns 40
 
 ### Verification evidence and its limits
 
-The current application passed code generation, vet, tests, and build. The HTTP/gRPC integration tests use an in-memory gRPC transport. Separately, the 40 demo requests were exercised against each of two actual server processes: 80 HTTP status checks passed, and a reservation through node 2 returned node 1's ID.
+The current application passed code generation, vet, tests, and build. The HTTP/gRPC integration tests use an in-memory gRPC transport. Separately, the 36 demo requests were exercised against each of two actual server processes: 72 HTTP status checks passed, and a reservation through node 2 returned node 1's ID.
 
 Earlier checks of the error/CORS changes also verified Problem Details media types and fields, a live PUT preflight, and the embedded documentation routes. This report records those results from the work session. It does not contain fabricated screenshots or claim that a screenshot was captured for a check that only ran programmatically.
 

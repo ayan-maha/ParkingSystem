@@ -52,15 +52,21 @@ func TestParkingAPI(t *testing.T) {
 		{"null body", "POST", "/v1/spaces", `null`, 400, ""},
 		{"missing body", "POST", "/v1/spaces", "", 400, ""},
 		{"malformed body", "POST", "/v1/spaces", `{`, 400, ""},
-		{"batch stream", "POST", "/v1/spaces/batch", `{"spaces":[{"spaceId":"P30","type":"REGULAR"},{"spaceId":"P31","type":"ACCESSIBLE"}]}`, 201, `"P31"`},
-		{"empty batch", "POST", "/v1/spaces/batch", `{"spaces":[]}`, 400, ""},
-		{"duplicate batch", "POST", "/v1/spaces/batch", `{"spaces":[{"spaceId":"P30","type":"REGULAR"},{"spaceId":"P30","type":"ACCESSIBLE"}]}`, 400, ""},
-		{"batch conflict", "POST", "/v1/spaces/batch", `{"spaces":[{"spaceId":"P02","type":"REGULAR"}]}`, 409, ""},
+		{"unary group creation", "POST", "/v1/spaces/groups", `{"spaces":[{"spaceId":"P30","type":"REGULAR"},{"spaceId":"P31","type":"ACCESSIBLE"}]}`, 201, `"P31"`},
+		{"one-item group", "POST", "/v1/spaces/groups", `{"spaces":[{"spaceId":"P30","type":"REGULAR"}]}`, 201, `"spaces"`},
+		{"missing group body", "POST", "/v1/spaces/groups", "", 400, ""},
+		{"null group item", "POST", "/v1/spaces/groups", `{"spaces":[null]}`, 400, ""},
+		{"invalid last group item", "POST", "/v1/spaces/groups", `{"spaces":[{"spaceId":"P30","type":"REGULAR"},{"spaceId":"P31","type":"INVALID"}]}`, 400, ""},
+		{"conflicting last group item", "POST", "/v1/spaces/groups", `{"spaces":[{"spaceId":"P30","type":"REGULAR"},{"spaceId":"P02","type":"REGULAR"}]}`, 409, ""},
+		{"empty batch", "POST", "/v1/spaces/groups", `{"spaces":[]}`, 400, ""},
+		{"duplicate batch", "POST", "/v1/spaces/groups", `{"spaces":[{"spaceId":"P30","type":"REGULAR"},{"spaceId":"P30","type":"ACCESSIBLE"}]}`, 400, ""},
+		{"batch conflict", "POST", "/v1/spaces/groups", `{"spaces":[{"spaceId":"P02","type":"REGULAR"}]}`, 409, ""},
 		{"put invalid enum", "PUT", "/v1/spaces/P01", `{"type":"INVALID"}`, 400, ""},
 		{"put missing type", "PUT", "/v1/spaces/P01", `{}`, 400, ""},
 		{"put success", "PUT", "/v1/spaces/P01", `{"type":"ACCESSIBLE"}`, 200, `"ACCESSIBLE"`},
-		{"patch", "PATCH", "/v1/spaces/P01", `{"type":"ACCESSIBLE"}`, 200, `"ACCESSIBLE"`},
-		{"patch missing", "PATCH", "/v1/spaces/missing", `{"type":"REGULAR"}`, 404, ""},
+		{"put creates", "PUT", "/v1/spaces/P99", `{"type":"REGULAR"}`, 201, `"P99"`},
+		{"put reserved unchanged", "PUT", "/v1/spaces/P02", `{"type":"REGULAR"}`, 200, `"RESERVED"`},
+		{"put reserved conflict", "PUT", "/v1/spaces/P02", `{"type":"ACCESSIBLE"}`, 409, ""},
 		{"delete", "DELETE", "/v1/spaces/P01", "", 204, ""},
 		{"forwarded reservation", "POST", "/v1/reservations", `{"licensePlate":"123","hasAccessiblePermit":false}`, 201, `"R1001-n1"`},
 		{"permit required field", "POST", "/v1/reservations", `{"licensePlate":"123"}`, 400, ""},
@@ -96,4 +102,44 @@ func TestParkingAPI(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("group response order", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPost, "/v1/spaces/groups", strings.NewReader(`{"spaces":[{"spaceId":"P31","type":"ACCESSIBLE"},{"spaceId":"P30","type":"REGULAR"}]}`))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		var result struct {
+			Spaces []struct{ SpaceId, Type, Status string }
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil {
+			t.Fatal(err)
+		}
+		if w.Code != http.StatusCreated || len(result.Spaces) != 2 || result.Spaces[0].SpaceId != "P31" || result.Spaces[1].SpaceId != "P30" || result.Spaces[0].Type != "ACCESSIBLE" || result.Spaces[1].Type != "REGULAR" || result.Spaces[0].Status != "AVAILABLE" || result.Spaces[1].Status != "AVAILABLE" {
+			t.Fatalf("unexpected group response: %d %s", w.Code, w.Body.String())
+		}
+	})
+
+	t.Run("old batch route removed", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPost, "/v1/spaces/batch", strings.NewReader(`{"spaces":[{"spaceId":"P30","type":"REGULAR"}]}`))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		if w.Code != http.StatusMethodNotAllowed {
+			t.Fatalf("status %d, want 405: %s", w.Code, w.Body.String())
+		}
+	})
+
+	t.Run("unsupported method", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodPatch, "/v1/spaces/P01", strings.NewReader(`{"type":"REGULAR"}`))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		if w.Code != http.StatusMethodNotAllowed {
+			t.Fatalf("status %d, want 405: %s", w.Code, w.Body.String())
+		}
+		allowed := w.Header().Get("Allow")
+		if strings.Contains(allowed, http.MethodPatch) || !strings.Contains(allowed, http.MethodPut) {
+			t.Fatalf("unexpected allowed methods: %q", allowed)
+		}
+	})
 }

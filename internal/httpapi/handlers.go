@@ -164,9 +164,11 @@ func (h *Handlers) CreateSpace(
 		spaceType = parkingv1.SpaceType_SPACE_TYPE_ACCESSIBLE
 	}
 
-	result, err := h.Parking.AddSpace(ctx, &parkingv1.AddSpaceRequest{
-		SpaceId: req.Body.SpaceId,
-		Type:    spaceType,
+	result, err := h.Parking.CreateSpace(ctx, &parkingv1.CreateSpaceRequest{
+		Space: &parkingv1.CreateSpaceInput{
+			SpaceId: req.Body.SpaceId,
+			Type:    spaceType,
+		},
 	})
 	if err != nil {
 		return nil, err
@@ -204,48 +206,6 @@ func (h *Handlers) PutSpace(
 	}
 
 	return rest.PutSpace200JSONResponse(space), nil
-}
-
-func (h *Handlers) PatchSpace(
-	ctx context.Context,
-	request rest.PatchSpaceRequestObject,
-) (rest.PatchSpaceResponseObject, error) {
-
-	// Convert the REST space type to the protobuf enum.
-
-	var spaceType parkingv1.SpaceType
-
-	switch request.Body.Type {
-	case rest.UpdateSpaceRequestTypeREGULAR:
-		spaceType = parkingv1.SpaceType_SPACE_TYPE_REGULAR
-
-	case rest.UpdateSpaceRequestTypeACCESSIBLE:
-		spaceType = parkingv1.SpaceType_SPACE_TYPE_ACCESSIBLE
-
-	default:
-		return nil, status.Error(
-			codes.InvalidArgument,
-			"type must be REGULAR or ACCESSIBLE",
-		)
-	}
-
-	// Forward the PATCH request to the gRPC server.
-	response, err := h.Parking.PatchSpace(
-		ctx,
-		&parkingv1.PatchSpaceRequest{
-			SpaceId: request.SpaceId,
-			Type:    spaceType,
-		},
-	)
-
-	if err != nil {
-		return nil, err
-	}
-
-	// Convert the protobuf response to the REST response.
-	return rest.PatchSpace200JSONResponse(
-		parkingSpaceFromProto(response.GetSpace()),
-	), nil
 }
 
 // DELETE /v1/spaces/{spaceId}
@@ -412,7 +372,7 @@ func (h *Handlers) CreateSpacesBatch(
 	}
 
 	// Convert REST items to protobuf messages.
-	items := make([]*parkingv1.CreateSpacesBatchRequest, 0, len(request.Body.Spaces))
+	items := make([]*parkingv1.CreateSpaceInput, 0, len(request.Body.Spaces))
 
 	for _, space := range request.Body.Spaces {
 		var spaceType parkingv1.SpaceType
@@ -431,26 +391,14 @@ func (h *Handlers) CreateSpacesBatch(
 			)
 		}
 
-		items = append(items, &parkingv1.CreateSpacesBatchRequest{
+		items = append(items, &parkingv1.CreateSpaceInput{
 			SpaceId: space.SpaceId,
 			Type:    spaceType,
 		})
 	}
 
-	// Stream all items, then receive the batch result.
-	stream, err := h.Parking.CreateSpacesBatch(ctx)
-	if err != nil {
-		return nil, err
-	}
-	for _, item := range items {
-		if err := stream.Send(item); err != nil {
-			if err == io.EOF {
-				_, err = stream.CloseAndRecv()
-			}
-			return nil, err
-		}
-	}
-	response, err := stream.CloseAndRecv()
+	// Submit the complete group in one unary RPC.
+	response, err := h.Parking.CreateSpacesBatch(ctx, &parkingv1.CreateSpacesBatchRequest{Spaces: items})
 	if err != nil {
 		return nil, err
 	}

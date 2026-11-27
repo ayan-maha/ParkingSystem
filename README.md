@@ -6,7 +6,7 @@ Smart Parking demonstrates a parking service's REST-to-gRPC communication infras
 
 **Part I uses dummy responses. Successful writes do not save state or affect later reads.** The current version also omits the required selectable read-consistency interface; see [Known omissions and issues](#known-omissions-and-issues).
 
-The submission report is [Smart_Parking_Part_I_Report.pdf](docs/Smart_Parking_Part_I_Report.pdf). Its editable content is [report_submission.md](docs/report_submission.md).
+The submission report is `report.pdf` at the root of `proj.zip`, next to `students.json` and `repo.url`; inside the ZIP this README is in `src/`, and all commands below run from there. In the repository the report is [docs/Smart_Parking_Part_I_Report.pdf](docs/Smart_Parking_Part_I_Report.pdf) (editable source: [report_submission.md](docs/report_submission.md)), and `make zip` rebuilds `proj.zip`.
 
 ## Architecture
 
@@ -81,18 +81,19 @@ The complete REST contract, including bodies, parameters, and status codes, is [
 | REST operation | RPC | Success | RPC shape |
 |---|---|---|---|
 | GET /v1/spaces | ListSpaces | 200 | Server stream |
-| POST /v1/spaces | AddSpace | 201 | Unary |
-| POST /v1/spaces/batch | CreateSpacesBatch | 201 | Client stream |
+| POST /v1/spaces | CreateSpace | 201 | Unary |
+| POST /v1/spaces/groups | CreateSpacesBatch | 201 | Unary |
 | GET /v1/spaces/{spaceId} | GetSpace | 200 | Unary |
 | PUT /v1/spaces/{spaceId} | PutSpace | 200 / 201 | Unary |
-| PATCH /v1/spaces/{spaceId} | PatchSpace | 200 | Unary |
 | DELETE /v1/spaces/{spaceId} | DeleteSpace | 204 | Unary |
 | POST /v1/reservations | CreateReservation | 201 | Unary |
 | GET /v1/reservations/{reservationId} | GetReservation | 200 | Unary |
 | DELETE /v1/reservations/{reservationId} | CancelReservation | 204 | Unary |
 | GET /v1/parking/stats | GetParkingStats | 200 | Unary |
 
-ListSpaces accepts optional `type` and `status` filters. The server sends one space per RPC response; the adapter collects them into one REST JSON array. Batch creation accepts one JSON `spaces` array, sends one RPC request per item, then returns one response containing the results. An empty batch, duplicate IDs, or invalid items fail validation; no persistent transaction occurs.
+PUT is the sole space-configuration update method. Its required `type` is the complete writable configuration; the path supplies the ID. It creates (201) or replaces (200) configuration while preserving service-managed reservation state. An unchanged type is allowed for a reserved space; changing its type returns 409. These are intended idempotent semantics; Part I writes are dummy responses and are not stored.
+
+ListSpaces accepts optional `type` and `status` filters. The server sends one space per RPC response; the adapter collects them into one REST JSON array. Group creation at `POST /v1/spaces/groups` accepts a nonempty JSON `spaces` array and sends one unary `CreateSpacesBatch` request containing all inputs. Results preserve request order. An empty group, duplicate IDs, or invalid items fail the whole request. There are no persistent groups or group IDs. Part II must execute the group as one batch command; Part I does not persist changes or implement rollback. Single creation remains a separate `CreateSpace` RPC and is planned as its own command variant.
 
 ## Parking semantics and dummy behavior
 
@@ -132,7 +133,7 @@ With both default-port nodes running:
 make demo
 ```
 
-This runs 40 curl status cases against each node: **80 checks** covering every REST operation and common validation/error paths. Its primary assertions are HTTP status codes.
+This runs 36 curl status cases against each node: **72 checks** covering every REST operation and common validation/error paths. Its primary assertions are HTTP status codes.
 
 For a build and automatic two-process integration check:
 
@@ -142,7 +143,7 @@ make check
 
 This builds, starts temporary nodes on HTTP 18080/18081 and gRPC 15051/15052, runs the demo with adapted ports, checks the node-1 reservation ID returned through node 2, and stops its processes. Logs go to `/tmp/parking-n1.log` and `/tmp/parking-n2.log`.
 
-Go tests exercise the HTTP adapter against an in-memory gRPC server, streaming, request validation, Problem Details, and the CORS helper. Previous verification passed generation, vet, tests, build, all 80 actual two-node demo checks, and forwarding. Separate live checks covered CORS preflight and documentation routes. These results establish communication and dummy behavior, not real booking correctness.
+Go tests exercise the HTTP adapter against an in-memory gRPC server, streaming, request validation, Problem Details, and the CORS helper. Verification passed generation, vet, tests, build, all 72 actual two-node demo checks, and forwarding. Unsupported-method responses, allowed-method headers, and CORS advertising were checked on both nodes. Separate live checks covered CORS preflight and documentation routes. These results establish communication and dummy behavior, not real booking correctness.
 
 ## API documentation and CORS
 
@@ -165,7 +166,6 @@ Or pass `-cors-origin http://localhost:8091` directly to the executable. The hel
 ## Known omissions and issues
 
 - **Consistency interface:** read-consistency options were removed from REST/protobuf. No sequential or linearizable guarantee is implemented or claimed. The required selectable interface remains missing; the report distinguishes proposed semantics from actual behavior.
-- **Reserved-space PATCH:** P02 is rejected even when its requested type remains REGULAR. The contract only prohibits changing a reserved space's type; PUT permits its unchanged type.
 - **Direct gRPC validation:** several unary methods rely on REST validation and do not fully validate direct RPC inputs. Batch validation is more complete.
 - **HTTP fallback documentation:** the mapper supports 501, but the operation response lists do not document it.
 - Some template naming remains in the Go module path and HTML tab titles. The OpenAPI overview's word "replicated" describes a future goal, not current state replication.
@@ -173,15 +173,19 @@ Or pass `-cors-origin http://localhost:8091` directly to the executable. The hel
 ## Implementation map
 
 ```text
-api/                    REST contract, generator config, embedded Swagger tools
+api/                    REST contract (openapi.yaml) and generator config only
 proto/parking/v1/       Internal protobuf contract
 gen/rest/               Generated REST models/routing/interfaces
 gen/parking/v1/         Generated protobuf types and gRPC stubs
+internal/apidocs/       Embedded spec + Swagger UI/Editor pages (spec copied in by make gen-rest)
 internal/httpapi/       Validation, protocol adapter, error mapping, integration tests
 internal/grpcsvc/       Dummy ParkingService implementation
 cmd/server/             Startup, target configuration, CORS, and CORS tests
-etc/                    Demo and automatic two-node verification scripts
+etc/                    Demo and two-node verification scripts (+ make-zip.sh, repository only)
 docker/                 Optional API documentation tools
-docs/                   Submission report and document sources
-Makefile                Build, generation, run, and verification commands
+smr/                    Empty; reserved for Part III (exists only in proj.zip)
+docs/                   Report and document sources (repository only, not in proj.zip)
+Makefile                Build, generation, run, verification, and zip commands
 ```
+
+`gen/` and `internal/apidocs/openapi.yaml` are generated, so they are not in the repository or the ZIP; `make build` recreates them.
