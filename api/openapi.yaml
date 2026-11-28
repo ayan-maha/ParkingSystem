@@ -106,54 +106,6 @@ paths:
                 $ref: '#/components/schemas/Problem'
 
 
-  /spaces/groups:
-    post:
-      tags:
-        - Parking Spaces
-      summary: Create a group of parking spaces atomically
-      operationId: createSpacesBatch
-      description: |
-        Creates multiple parking spaces in a single request.
-        Each item specifies a unique space ID and a space type.
-        All items succeed or the whole request fails; results follow input order.
-        No persistent group, group ID, or group-management resource is created.
-        Part II executes the request as one atomic batch command.
-
-        Part I returns dummy responses without storing changes.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/CreateSpacesBatchRequest'
-      responses:
-        '201':
-          description: Parking spaces created
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/CreateSpacesBatchResponse'
-        '400':
-          description: Invalid batch request
-          content:
-            application/problem+json:
-              schema:
-                $ref: '#/components/schemas/Problem'
-        '409':
-          description: One or more parking spaces already exist
-          content:
-            application/problem+json:
-              schema:
-                $ref: '#/components/schemas/Problem'
-        '503':
-          $ref: '#/components/responses/Problem'
-        '500':
-          description: Internal server error
-          content:
-            application/problem+json:
-              schema:
-                $ref: '#/components/schemas/Problem'
-
   /spaces/{spaceId}:
     get:
       tags:
@@ -393,6 +345,78 @@ paths:
                 $ref: '#/components/schemas/Problem'
 
 
+  /reservations/groups:
+    post:
+      tags:
+        - Reservations
+      summary: Create a group of parking reservations atomically
+      operationId: createReservationGroup
+      description: |
+        Creates reservations for multiple vehicles in one request.
+
+        Each vehicle may specify a parking space or request
+        automatic allocation.
+
+        The same eligibility and allocation rules as individual
+        reservations apply.
+
+        Reservations are processed in input order.
+        Each license plate must be unique within the group.
+        Explicitly requested parking spaces must also be unique.
+
+        All reservations succeed or none are created.
+        Results preserve input order.
+
+        Each reservation has its own reservation ID and expires
+        after 30 minutes. Reservations can be cancelled individually.
+
+        No persistent group resource or group ID is created.
+
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateReservationGroupRequest'
+      responses:
+        '201':
+          description: All reservations successfully created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreateReservationGroupResponse'
+        '400':
+          description: Invalid group request or duplicate inputs
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: Accessible parking permit required
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: Requested parking space does not exist
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: |
+            A requested space is reserved, no eligible space is
+            available, or a vehicle already has an active reservation.
+            No new reservations are created.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          $ref: '#/components/responses/Problem'
+        '500':
+          $ref: '#/components/responses/Problem'
+
   /reservations/{reservationId}:
     get:
       tags:
@@ -618,29 +642,28 @@ components:
           enum: [REGULAR, ACCESSIBLE]
           example: REGULAR
     
-    CreateSpacesBatchRequest:
+    CreateReservationGroupRequest:
       type: object
       required:
-        - spaces
+        - reservations
       properties:
-        spaces:
+        reservations:
           type: array
-          minItems: 1
-          description: Parking spaces to create
+          minItems: 2
+          description: Reservation requests for multiple vehicles
           items:
-            $ref: '#/components/schemas/CreateSpaceRequest'
+            $ref: '#/components/schemas/CreateReservationRequest'
 
-    CreateSpacesBatchResponse:
+    CreateReservationGroupResponse:
       type: object
       required:
-        - spaces
+        - reservations
       properties:
-        spaces:
+        reservations:
           type: array
-          description: Created parking spaces
+          description: Created reservations in request order
           items:
-            $ref: '#/components/schemas/ParkingSpace'
-
+            $ref: '#/components/schemas/Reservation'
 
     UpdateSpaceRequest:
       type: object

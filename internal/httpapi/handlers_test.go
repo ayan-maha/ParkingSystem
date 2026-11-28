@@ -50,21 +50,23 @@ func TestParkingAPI(t *testing.T) {
 		{"create missing type", "POST", "/v1/spaces", `{"spaceId":"P25"}`, 400, ""},
 		{"invalid space path", "GET", "/v1/spaces/ABC", "", 400, ""},
 		{"invalid create id", "POST", "/v1/spaces", `{"spaceId":"ABC","type":"REGULAR"}`, 400, ""},
-		{"invalid group id", "POST", "/v1/spaces/groups", `{"spaces":[{"spaceId":"ABC","type":"REGULAR"}]}`, 400, ""},
 		{"invalid reservation space id", "POST", "/v1/reservations", `{"licensePlate":"123","hasAccessiblePermit":false,"spaceId":"ABC"}`, 400, ""},
 		{"create empty id", "POST", "/v1/spaces", `{"spaceId":"","type":"REGULAR"}`, 400, ""},
 		{"null body", "POST", "/v1/spaces", `null`, 400, ""},
 		{"missing body", "POST", "/v1/spaces", "", 400, ""},
 		{"malformed body", "POST", "/v1/spaces", `{`, 400, ""},
-		{"unary group creation", "POST", "/v1/spaces/groups", `{"spaces":[{"spaceId":"P30","type":"REGULAR"},{"spaceId":"P31","type":"ACCESSIBLE"}]}`, 201, `"P31"`},
-		{"one-item group", "POST", "/v1/spaces/groups", `{"spaces":[{"spaceId":"P30","type":"REGULAR"}]}`, 201, `"spaces"`},
-		{"missing group body", "POST", "/v1/spaces/groups", "", 400, ""},
-		{"null group item", "POST", "/v1/spaces/groups", `{"spaces":[null]}`, 400, ""},
-		{"invalid last group item", "POST", "/v1/spaces/groups", `{"spaces":[{"spaceId":"P30","type":"REGULAR"},{"spaceId":"P31","type":"INVALID"}]}`, 400, ""},
-		{"conflicting last group item", "POST", "/v1/spaces/groups", `{"spaces":[{"spaceId":"P30","type":"REGULAR"},{"spaceId":"P02","type":"REGULAR"}]}`, 409, ""},
-		{"empty batch", "POST", "/v1/spaces/groups", `{"spaces":[]}`, 400, ""},
-		{"duplicate batch", "POST", "/v1/spaces/groups", `{"spaces":[{"spaceId":"P30","type":"REGULAR"},{"spaceId":"P30","type":"ACCESSIBLE"}]}`, 400, ""},
-		{"batch conflict", "POST", "/v1/spaces/groups", `{"spaces":[{"spaceId":"P02","type":"REGULAR"}]}`, 409, ""},
+		{"group success", "POST", "/v1/reservations/groups", `{"reservations":[{"licensePlate":"111","hasAccessiblePermit":false,"spaceId":"P01"},{"licensePlate":"222","hasAccessiblePermit":true,"spaceId":"P15"}]}`, 201, `"reservations"`},
+		{"one-item group", "POST", "/v1/reservations/groups", `{"reservations":[{"licensePlate":"111","hasAccessiblePermit":false}]}`, 400, ""},
+		{"empty group", "POST", "/v1/reservations/groups", `{"reservations":[]}`, 400, ""},
+		{"missing group body", "POST", "/v1/reservations/groups", "", 400, ""},
+		{"null group item", "POST", "/v1/reservations/groups", `{"reservations":[{"licensePlate":"111","hasAccessiblePermit":false},null]}`, 400, ""},
+		{"invalid group space ID", "POST", "/v1/reservations/groups", `{"reservations":[{"licensePlate":"111","hasAccessiblePermit":false,"spaceId":"P01"},{"licensePlate":"222","hasAccessiblePermit":false,"spaceId":"ABC"}]}`, 400, ""},
+		{"duplicate group plate", "POST", "/v1/reservations/groups", `{"reservations":[{"licensePlate":"111","hasAccessiblePermit":false,"spaceId":"P01"},{"licensePlate":"111","hasAccessiblePermit":true,"spaceId":"P15"}]}`, 400, ""},
+		{"duplicate group space", "POST", "/v1/reservations/groups", `{"reservations":[{"licensePlate":"111","hasAccessiblePermit":false,"spaceId":"P01"},{"licensePlate":"222","hasAccessiblePermit":false,"spaceId":"P01"}]}`, 400, ""},
+		{"group permit forbidden", "POST", "/v1/reservations/groups", `{"reservations":[{"licensePlate":"111","hasAccessiblePermit":false,"spaceId":"P01"},{"licensePlate":"222","hasAccessiblePermit":false,"spaceId":"P15"}]}`, 403, ""},
+		{"group missing space", "POST", "/v1/reservations/groups", `{"reservations":[{"licensePlate":"111","hasAccessiblePermit":false,"spaceId":"P01"},{"licensePlate":"222","hasAccessiblePermit":false,"spaceId":"P99999"}]}`, 404, ""},
+		{"group reserved space", "POST", "/v1/reservations/groups", `{"reservations":[{"licensePlate":"111","hasAccessiblePermit":false,"spaceId":"P01"},{"licensePlate":"222","hasAccessiblePermit":false,"spaceId":"P02"}]}`, 409, ""},
+		{"group insufficient capacity", "POST", "/v1/reservations/groups", `{"reservations":[{"licensePlate":"111","hasAccessiblePermit":false},{"licensePlate":"222","hasAccessiblePermit":false}]}`, 409, ""},
 		{"put invalid enum", "PUT", "/v1/spaces/P01", `{"type":"INVALID"}`, 400, ""},
 		{"put missing type", "PUT", "/v1/spaces/P01", `{}`, 400, ""},
 		{"put success", "PUT", "/v1/spaces/P01", `{"type":"ACCESSIBLE"}`, 200, `"ACCESSIBLE"`},
@@ -108,18 +110,63 @@ func TestParkingAPI(t *testing.T) {
 	}
 
 	t.Run("group response order", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodPost, "/v1/spaces/groups", strings.NewReader(`{"spaces":[{"spaceId":"P31","type":"ACCESSIBLE"},{"spaceId":"P30","type":"REGULAR"}]}`))
+		req := httptest.NewRequest(
+			http.MethodPost,
+			"/v1/reservations/groups",
+			strings.NewReader(`{"reservations":[{"licensePlate":"111","hasAccessiblePermit":true,"spaceId":"P15"},{"licensePlate":"222","hasAccessiblePermit":false,"spaceId":"P01"}]}`),
+		)
+
 		req.Header.Set("Content-Type", "application/json")
+
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, req)
-		var result struct {
-			Spaces []struct{ SpaceId, Type, Status string }
+
+		if w.Code != http.StatusCreated {
+			t.Fatalf("unexpected status: %d %s", w.Code, w.Body.String())
 		}
+
+		var result struct {
+			Reservations []struct {
+				ReservationId       string
+				SpaceId             string
+				LicensePlate        string
+				HasAccessiblePermit bool
+				CreatedAt           time.Time
+				ExpiresAt           time.Time
+			}
+		}
+
 		if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil {
 			t.Fatal(err)
 		}
-		if w.Code != http.StatusCreated || len(result.Spaces) != 2 || result.Spaces[0].SpaceId != "P31" || result.Spaces[1].SpaceId != "P30" || result.Spaces[0].Type != "ACCESSIBLE" || result.Spaces[1].Type != "REGULAR" || result.Spaces[0].Status != "AVAILABLE" || result.Spaces[1].Status != "AVAILABLE" {
-			t.Fatalf("unexpected group response: %d %s", w.Code, w.Body.String())
+
+		if len(result.Reservations) != 2 {
+			t.Fatalf("expected two reservations: %s", w.Body.String())
+		}
+
+		first := result.Reservations[0]
+		second := result.Reservations[1]
+
+		if first.SpaceId != "P15" ||
+			second.SpaceId != "P01" ||
+			first.LicensePlate != "111" ||
+			second.LicensePlate != "222" ||
+			!first.HasAccessiblePermit ||
+			second.HasAccessiblePermit {
+			t.Fatalf("unexpected reservation order or contents: %s", w.Body.String())
+		}
+
+		if first.ReservationId == "" ||
+			second.ReservationId == "" ||
+			first.ReservationId == second.ReservationId {
+			t.Fatal("expected distinct reservation IDs")
+		}
+
+		for _, r := range result.Reservations {
+			if r.CreatedAt.IsZero() ||
+				r.ExpiresAt.Sub(r.CreatedAt) != 30*time.Minute {
+				t.Fatalf("invalid reservation timestamps: %v", r)
+			}
 		}
 	})
 

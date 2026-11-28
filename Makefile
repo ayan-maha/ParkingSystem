@@ -24,7 +24,7 @@ gen-rest:
 # Generate parking protobuf messages and gRPC stubs
 gen-proto:
 	@command -v protoc >/dev/null || { echo "protoc not found. Install it: https://protobuf.dev/installation/ (macOS: brew install protobuf)"; exit 1; }
-	protoc -I proto \
+	protoc -I proto -I /usr/include \
 	  --go_out=. --go_opt=module=$(MODULE) \
 	  --go-grpc_out=. --go-grpc_opt=module=$(MODULE) \
 	proto/parking/v1/parking.proto

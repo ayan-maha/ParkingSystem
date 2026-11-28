@@ -100,32 +100,48 @@ run_suite() {
         POST "/v1/spaces" \
         '{"spaceId":"P02","type":"REGULAR"}'
 
-    # BATCH ג€” create multiple parking spaces
-    run_test "Create group of spaces" 201 "$base" \
-        POST "/v1/spaces/groups" \
-        '{"spaces":[{"spaceId":"P30","type":"REGULAR"},{"spaceId":"P31","type":"ACCESSIBLE"}]}'
+    # Group reservations
+    run_test "Create group reservation" 201 "$base" \
+        POST "/v1/reservations/groups" \
+        '{"reservations":[{"licensePlate":"1111111","hasAccessiblePermit":false,"spaceId":"P01"},{"licensePlate":"2222222","hasAccessiblePermit":true,"spaceId":"P15"}]}'
 
-    # BATCH ג€” empty request
-    run_test "Empty batch" 400 "$base" \
-        POST "/v1/spaces/groups" \
-        '{"spaces":[]}'
+    run_test "Empty reservation group" 400 "$base" \
+        POST "/v1/reservations/groups" \
+        '{"reservations":[]}'
 
-    # BATCH ג€” duplicate IDs
-    run_test "Duplicate IDs in batch" 400 "$base" \
-        POST "/v1/spaces/groups" \
-        '{"spaces":[{"spaceId":"P30","type":"REGULAR"},{"spaceId":"P30","type":"ACCESSIBLE"}]}'
+    run_test "One-vehicle group" 400 "$base" \
+        POST "/v1/reservations/groups" \
+        '{"reservations":[{"licensePlate":"1111111","hasAccessiblePermit":false}]}'
 
-    # BATCH ג€” invalid type
-    run_test "Invalid type in batch" 400 "$base" \
-        POST "/v1/spaces/groups" \
-        '{"spaces":[{"spaceId":"P30","type":"INVALID"}]}'
+    run_test "Duplicate license plates in group" 400 "$base" \
+        POST "/v1/reservations/groups" \
+        '{"reservations":[{"licensePlate":"1111111","hasAccessiblePermit":false,"spaceId":"P01"},{"licensePlate":"1111111","hasAccessiblePermit":true,"spaceId":"P15"}]}'
 
-    # BATCH ג€” existing parking space
-    run_test "Existing space in batch" 409 "$base" \
-        POST "/v1/spaces/groups" \
-        '{"spaces":[{"spaceId":"P30","type":"REGULAR"},{"spaceId":"P02","type":"ACCESSIBLE"}]}'
+    run_test "Duplicate spaces in group" 400 "$base" \
+        POST "/v1/reservations/groups" \
+        '{"reservations":[{"licensePlate":"1111111","hasAccessiblePermit":false,"spaceId":"P01"},{"licensePlate":"2222222","hasAccessiblePermit":false,"spaceId":"P01"}]}'
 
-    # PUT ג€” update space
+    run_test "Invalid space ID in group" 400 "$base" \
+        POST "/v1/reservations/groups" \
+        '{"reservations":[{"licensePlate":"1111111","hasAccessiblePermit":false,"spaceId":"P01"},{"licensePlate":"2222222","hasAccessiblePermit":false,"spaceId":"ABC"}]}'
+
+    run_test "Group without accessible permit" 403 "$base" \
+        POST "/v1/reservations/groups" \
+        '{"reservations":[{"licensePlate":"1111111","hasAccessiblePermit":false,"spaceId":"P01"},{"licensePlate":"2222222","hasAccessiblePermit":false,"spaceId":"P15"}]}'
+
+    run_test "Missing space in group" 404 "$base" \
+        POST "/v1/reservations/groups" \
+        '{"reservations":[{"licensePlate":"1111111","hasAccessiblePermit":false,"spaceId":"P01"},{"licensePlate":"2222222","hasAccessiblePermit":false,"spaceId":"P99999"}]}'
+
+    run_test "Reserved space in group" 409 "$base" \
+        POST "/v1/reservations/groups" \
+        '{"reservations":[{"licensePlate":"1111111","hasAccessiblePermit":false,"spaceId":"P01"},{"licensePlate":"2222222","hasAccessiblePermit":false,"spaceId":"P02"}]}'
+
+    run_test "Insufficient group capacity" 409 "$base" \
+        POST "/v1/reservations/groups" \
+        '{"reservations":[{"licensePlate":"1111111","hasAccessiblePermit":false},{"licensePlate":"2222222","hasAccessiblePermit":false}]}'
+
+    # PUT - update space
     run_test "Update space type" 200 "$base" \
         PUT "/v1/spaces/P01" \
         '{"type":"ACCESSIBLE"}'

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
-	"time"
 
 	parkingv1 "github.com/ayan-maha/ParkingSystem/gen/parking/v1"
 	"github.com/ayan-maha/ParkingSystem/gen/rest"
@@ -188,10 +187,12 @@ func (h *Handlers) CreateSpace(
 		spaceType = parkingv1.SpaceType_SPACE_TYPE_ACCESSIBLE
 	}
 
-	result, err := h.Parking.CreateSpace(ctx, &parkingv1.CreateSpaceRequest{
-		Space: &parkingv1.CreateSpaceInput{
-			SpaceId: req.Body.SpaceId,
-			Type:    spaceType,
+	result, err := h.Parking.EditSpace(ctx, &parkingv1.EditSpaceRequest{
+		SpaceId: req.Body.SpaceId,
+		Action: &parkingv1.EditSpaceRequest_Create{
+			Create: &parkingv1.CreateSpaceAction{
+				Type: spaceType,
+			},
 		},
 	})
 	if err != nil {
@@ -215,9 +216,13 @@ func (h *Handlers) PutSpace(
 		spaceType = parkingv1.SpaceType_SPACE_TYPE_ACCESSIBLE
 	}
 
-	result, err := h.Parking.PutSpace(ctx, &parkingv1.PutSpaceRequest{
+	result, err := h.Parking.EditSpace(ctx, &parkingv1.EditSpaceRequest{
 		SpaceId: req.SpaceId,
-		Type:    spaceType,
+		Action: &parkingv1.EditSpaceRequest_Put{
+			Put: &parkingv1.PutSpaceAction{
+				Type: spaceType,
+			},
+		},
 	})
 	if err != nil {
 		return nil, err
@@ -239,8 +244,11 @@ func (h *Handlers) DeleteSpace(
 	req rest.DeleteSpaceRequestObject,
 ) (rest.DeleteSpaceResponseObject, error) {
 
-	_, err := h.Parking.DeleteSpace(ctx, &parkingv1.DeleteSpaceRequest{
+	_, err := h.Parking.EditSpace(ctx, &parkingv1.EditSpaceRequest{
 		SpaceId: req.SpaceId,
+		Action: &parkingv1.EditSpaceRequest_Delete{
+			Delete: &parkingv1.DeleteSpaceAction{},
+		},
 	})
 	if err != nil {
 		return nil, err
@@ -278,15 +286,29 @@ func parkingSpaceFromProto(
 
 // Converts a protobuf Reservation to a REST Reservation.
 
-func reservationFromProto(r *parkingv1.Reservation) (rest.Reservation, error) {
-	createdAt, err := time.Parse(time.RFC3339, r.GetCreatedAt())
-	if err != nil {
-		return rest.Reservation{}, err
+func reservationFromProto(
+	r *parkingv1.Reservation,
+) (rest.Reservation, error) {
+
+	if r == nil {
+		return rest.Reservation{}, status.Error(
+			codes.Internal, "missing reservation in RPC response",
+		)
 	}
 
-	expiresAt, err := time.Parse(time.RFC3339, r.GetExpiresAt())
-	if err != nil {
-		return rest.Reservation{}, err
+	createdAt := r.GetCreationTime()
+	expiresAt := r.GetExpirationTime()
+
+	if err := createdAt.CheckValid(); err != nil {
+		return rest.Reservation{}, status.Error(
+			codes.Internal, "invalid reservation creation timestamp",
+		)
+	}
+
+	if err := expiresAt.CheckValid(); err != nil {
+		return rest.Reservation{}, status.Error(
+			codes.Internal, "invalid reservation expiration timestamp",
+		)
 	}
 
 	return rest.Reservation{
@@ -294,9 +316,20 @@ func reservationFromProto(r *parkingv1.Reservation) (rest.Reservation, error) {
 		SpaceId:             r.GetSpaceId(),
 		LicensePlate:        r.GetLicensePlate(),
 		HasAccessiblePermit: r.GetHasAccessiblePermit(),
-		CreatedAt:           createdAt,
-		ExpiresAt:           expiresAt,
+		CreatedAt:           createdAt.AsTime(),
+		ExpiresAt:           expiresAt.AsTime(),
 	}, nil
+}
+
+// Convert a REST reservation request into a shared RPC input.
+func reservationInputFromREST(
+	input rest.CreateReservationRequest,
+) *parkingv1.ReservationInput {
+	return &parkingv1.ReservationInput{
+		LicensePlate:        input.LicensePlate,
+		HasAccessiblePermit: input.HasAccessiblePermit,
+		SpaceId:             input.SpaceId,
+	}
 }
 
 // POST /v1/reservations
@@ -305,18 +338,32 @@ func (h *Handlers) CreateReservation(
 	req rest.CreateReservationRequestObject,
 ) (rest.CreateReservationResponseObject, error) {
 
-	grpcReq := &parkingv1.CreateReservationRequest{
-		LicensePlate:        req.Body.LicensePlate,
-		HasAccessiblePermit: req.Body.HasAccessiblePermit,
-		SpaceId:             req.Body.SpaceId,
+	if req.Body == nil {
+		return nil, status.Error(
+			codes.InvalidArgument, "reservation body is required",
+		)
 	}
 
-	result, err := h.Parking.CreateReservation(ctx, grpcReq)
+	grpcReq := &parkingv1.CreateReservationsRequest{
+		Reservations: []*parkingv1.ReservationInput{
+			reservationInputFromREST(*req.Body),
+		},
+	}
+
+	result, err := h.Parking.CreateReservations(ctx, grpcReq)
 	if err != nil {
 		return nil, err
 	}
 
-	reservation, err := reservationFromProto(result.GetReservation())
+	reservations := result.GetReservations()
+
+	if len(reservations) != 1 {
+		return nil, status.Error(
+			codes.Internal, "expected exactly one reservation",
+		)
+	}
+
+	reservation, err := reservationFromProto(reservations[0])
 	if err != nil {
 		return nil, err
 	}
@@ -383,58 +430,65 @@ func (h *Handlers) GetParkingStats(
 	}, nil
 }
 
-func (h *Handlers) CreateSpacesBatch(
+// POST /v1/reservations/groups
+// Submit all reservation inputs through a single unary RPC.
+func (h *Handlers) CreateReservationGroup(
 	ctx context.Context,
-	request rest.CreateSpacesBatchRequestObject,
-) (rest.CreateSpacesBatchResponseObject, error) {
+	req rest.CreateReservationGroupRequestObject,
+) (rest.CreateReservationGroupResponseObject, error) {
 
-	if request.Body == nil || len(request.Body.Spaces) == 0 {
+	if req.Body == nil || len(req.Body.Reservations) < 2 {
 		return nil, status.Error(
 			codes.InvalidArgument,
-			"batch must contain at least one parking space",
+			"a reservation group must contain at least two vehicles",
 		)
 	}
 
-	// Convert REST items to protobuf messages.
-	items := make([]*parkingv1.CreateSpaceInput, 0, len(request.Body.Spaces))
+	inputs := make(
+		[]*parkingv1.ReservationInput,
+		0,
+		len(req.Body.Reservations),
+	)
 
-	for _, space := range request.Body.Spaces {
-		var spaceType parkingv1.SpaceType
-
-		switch space.Type {
-		case rest.CreateSpaceRequestTypeREGULAR:
-			spaceType = parkingv1.SpaceType_SPACE_TYPE_REGULAR
-
-		case rest.CreateSpaceRequestTypeACCESSIBLE:
-			spaceType = parkingv1.SpaceType_SPACE_TYPE_ACCESSIBLE
-
-		default:
-			return nil, status.Error(
-				codes.InvalidArgument,
-				"type must be REGULAR or ACCESSIBLE",
-			)
-		}
-
-		items = append(items, &parkingv1.CreateSpaceInput{
-			SpaceId: space.SpaceId,
-			Type:    spaceType,
-		})
+	for _, input := range req.Body.Reservations {
+		inputs = append(inputs, reservationInputFromREST(input))
 	}
 
-	// Submit the complete group in one unary RPC.
-	response, err := h.Parking.CreateSpacesBatch(ctx, &parkingv1.CreateSpacesBatchRequest{Spaces: items})
+	// A single RPC represents the complete atomic operation.
+	result, err := h.Parking.CreateReservations(
+		ctx,
+		&parkingv1.CreateReservationsRequest{
+			Reservations: inputs,
+		},
+	)
+
 	if err != nil {
 		return nil, err
 	}
 
-	// Convert protobuf results back to REST objects.
-	createdSpaces := make([]rest.ParkingSpace, 0, len(response.GetSpaces()))
-
-	for _, space := range response.GetSpaces() {
-		createdSpaces = append(createdSpaces, parkingSpaceFromProto(space))
+	if len(result.GetReservations()) != len(inputs) {
+		return nil, status.Error(
+			codes.Internal,
+			"unexpected number of reservations in RPC response",
+		)
 	}
 
-	return rest.CreateSpacesBatch201JSONResponse{
-		Spaces: createdSpaces,
+	reservations := make(
+		[]rest.Reservation,
+		0,
+		len(inputs),
+	)
+
+	for _, item := range result.GetReservations() {
+		reservation, err := reservationFromProto(item)
+		if err != nil {
+			return nil, err
+		}
+
+		reservations = append(reservations, reservation)
+	}
+
+	return rest.CreateReservationGroup201JSONResponse{
+		Reservations: reservations,
 	}, nil
 }

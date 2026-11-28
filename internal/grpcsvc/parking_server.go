@@ -2,6 +2,11 @@ package grpcsvc
 
 import (
 	"context"
+	"fmt"
+	"strings"
+	"time"
+
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	parkingv1 "github.com/ayan-maha/ParkingSystem/gen/parking/v1"
 
@@ -115,178 +120,227 @@ func (s *ParkingServer) ListSpaces(
 	})
 }
 
-// validateSpaceCreation is shared by single and batch creation.
-func validateSpaceCreation(input *parkingv1.CreateSpaceInput) error {
-	if input.GetSpaceId() == "" {
-		return status.Error(codes.InvalidArgument, "parking space ID is required")
+// validSpaceID checks the parking space identifier format.
+func validSpaceID(id string) bool {
+	if len(id) < 2 || id[0] != 'P' {
+		return false
 	}
-	if input.GetType() != parkingv1.SpaceType_SPACE_TYPE_REGULAR &&
-		input.GetType() != parkingv1.SpaceType_SPACE_TYPE_ACCESSIBLE {
-		return status.Error(codes.InvalidArgument, "type must be REGULAR or ACCESSIBLE")
-	}
-	if input.GetSpaceId() == "P02" {
-		return status.Error(codes.AlreadyExists, "parking space already exists")
-	}
-	return nil
-}
-
-func dummyCreatedSpace(input *parkingv1.CreateSpaceInput) *parkingv1.ParkingSpace {
-	return &parkingv1.ParkingSpace{
-		SpaceId: input.GetSpaceId(),
-		Type:    input.GetType(),
-		Status:  parkingv1.SpaceStatus_SPACE_STATUS_AVAILABLE,
-	}
-}
-
-// CreateSpace returns one dummy space; Part II will submit one single-creation command.
-func (s *ParkingServer) CreateSpace(
-	ctx context.Context,
-	req *parkingv1.CreateSpaceRequest,
-) (*parkingv1.CreateSpaceResponse, error) {
-	s.identifyServer(ctx)
-	if err := validateSpaceCreation(req.GetSpace()); err != nil {
-		return nil, err
-	}
-	return &parkingv1.CreateSpaceResponse{Space: dummyCreatedSpace(req.GetSpace())}, nil
-}
-
-// CreateSpacesBatch validates the entire group before returning dummy results.
-// Part II must submit one batch command, not individual CreateSpace commands.
-func (s *ParkingServer) CreateSpacesBatch(
-	ctx context.Context,
-	req *parkingv1.CreateSpacesBatchRequest,
-) (*parkingv1.CreateSpacesBatchResponse, error) {
-	s.identifyServer(ctx)
-	if len(req.GetSpaces()) == 0 {
-		return nil, status.Error(codes.InvalidArgument, "batch must contain at least one parking space")
-	}
-	seen := make(map[string]bool, len(req.GetSpaces()))
-	for _, input := range req.GetSpaces() {
-		if err := validateSpaceCreation(input); err != nil {
-			return nil, err
+	for _, c := range id[1:] {
+		if c < '0' || c > '9' {
+			return false
 		}
-		if seen[input.GetSpaceId()] {
-			return nil, status.Error(codes.InvalidArgument, "duplicate parking space ID in batch")
-		}
-		seen[input.GetSpaceId()] = true
 	}
-	spaces := make([]*parkingv1.ParkingSpace, 0, len(req.GetSpaces()))
-	for _, input := range req.GetSpaces() {
-		spaces = append(spaces, dummyCreatedSpace(input))
-	}
-	// No state is persisted in Part I; this is not an implementation of rollback.
-	return &parkingv1.CreateSpacesBatchResponse{Spaces: spaces}, nil
+	return true
 }
 
-// PutSpace returns a dummy created or updated parking space.
-func (s *ParkingServer) PutSpace(
+// validSpaceType checks the supported parking space types.
+func validSpaceType(t parkingv1.SpaceType) bool {
+	return t == parkingv1.SpaceType_SPACE_TYPE_REGULAR ||
+		t == parkingv1.SpaceType_SPACE_TYPE_ACCESSIBLE
+}
+
+// EditSpace handles creation, create-or-update and deletion.
+// These are temporary dummy responses until Part II.
+func (s *ParkingServer) EditSpace(
 	ctx context.Context,
-	req *parkingv1.PutSpaceRequest,
-) (*parkingv1.PutSpaceResponse, error) {
+	req *parkingv1.EditSpaceRequest,
+) (*parkingv1.EditSpaceResponse, error) {
 	s.identifyServer(ctx)
 
-	// Simulate a conflict when changing a reserved space.
-	if req.GetSpaceId() == "P02" &&
-		req.GetType() != parkingv1.SpaceType_SPACE_TYPE_REGULAR {
+	id := req.GetSpaceId()
+
+	if !validSpaceID(id) {
 		return nil, status.Error(
-			codes.FailedPrecondition,
-			"cannot change the type of a reserved space",
+			codes.InvalidArgument, "invalid parking space ID",
 		)
 	}
 
-	created := req.GetSpaceId() == "P99"
-
 	space := &parkingv1.ParkingSpace{
-		SpaceId: req.GetSpaceId(),
-		Type:    req.GetType(),
+		SpaceId: id,
 		Status:  parkingv1.SpaceStatus_SPACE_STATUS_AVAILABLE,
 	}
 
-	if req.GetSpaceId() == "P02" {
-		space.Status = parkingv1.SpaceStatus_SPACE_STATUS_RESERVED
+	created := false
+
+	switch action := req.GetAction().(type) {
+
+	case *parkingv1.EditSpaceRequest_Create:
+		space.Type = action.Create.GetType()
+
+		if !validSpaceType(space.Type) {
+			return nil, status.Error(
+				codes.InvalidArgument, "invalid parking space type",
+			)
+		}
+
+		if id == "P02" {
+			return nil, status.Error(
+				codes.AlreadyExists, "parking space already exists",
+			)
+		}
+
+		created = true
+
+	case *parkingv1.EditSpaceRequest_Put:
+		space.Type = action.Put.GetType()
+
+		if !validSpaceType(space.Type) {
+			return nil, status.Error(
+				codes.InvalidArgument, "invalid parking space type",
+			)
+		}
+
+		if id == "P02" {
+			if space.Type != parkingv1.SpaceType_SPACE_TYPE_REGULAR {
+				return nil, status.Error(
+					codes.FailedPrecondition,
+					"cannot change the type of a reserved space",
+				)
+			}
+
+			space.Status = parkingv1.SpaceStatus_SPACE_STATUS_RESERVED
+		}
+
+		created = id == "P99"
+
+	case *parkingv1.EditSpaceRequest_Delete:
+		if id == "P99999" {
+			return nil, status.Error(
+				codes.NotFound, "parking space not found",
+			)
+		}
+
+		if id == "P02" {
+			return nil, status.Error(
+				codes.FailedPrecondition,
+				"cannot delete a reserved parking space",
+			)
+		}
+
+		return &parkingv1.EditSpaceResponse{}, nil
+
+	default:
+		return nil, status.Error(
+			codes.InvalidArgument, "space action is required",
+		)
 	}
 
-	return &parkingv1.PutSpaceResponse{
+	return &parkingv1.EditSpaceResponse{
 		Space:   space,
 		Created: created,
 	}, nil
 }
 
-// DeleteSpace returns a dummy successful deletion.
-func (s *ParkingServer) DeleteSpace(
+// CreateReservations handles both individual and group reservations.
+// No actual parking state is changed until Part II.
+func (s *ParkingServer) CreateReservations(
 	ctx context.Context,
-	req *parkingv1.DeleteSpaceRequest,
-) (*parkingv1.DeleteSpaceResponse, error) {
+	req *parkingv1.CreateReservationsRequest,
+) (*parkingv1.CreateReservationsResponse, error) {
 	s.identifyServer(ctx)
 
-	if req.GetSpaceId() == "P99999" {
+	inputs := req.GetReservations()
+
+	if len(inputs) == 0 {
 		return nil, status.Error(
-			codes.NotFound,
-			"parking space not found",
+			codes.InvalidArgument, "at least one reservation is required",
 		)
 	}
 
-	if req.GetSpaceId() == "P02" {
-		return nil, status.Error(
-			codes.FailedPrecondition,
-			"cannot delete a reserved parking space",
-		)
+	seenPlates := make(map[string]bool)
+	seenSpaces := make(map[string]bool)
+
+	// Validate group inputs.
+	for _, input := range inputs {
+		plate := input.GetLicensePlate()
+
+		if strings.TrimSpace(plate) == "" {
+			return nil, status.Error(
+				codes.InvalidArgument, "license plate is required",
+			)
+		}
+
+		if seenPlates[plate] {
+			return nil, status.Error(
+				codes.InvalidArgument, "duplicate license plate",
+			)
+		}
+		seenPlates[plate] = true
+
+		if input.SpaceId != nil {
+			id := input.GetSpaceId()
+
+			if !validSpaceID(id) {
+				return nil, status.Error(
+					codes.InvalidArgument, "invalid parking space ID",
+				)
+			}
+
+			if seenSpaces[id] {
+				return nil, status.Error(
+					codes.InvalidArgument, "duplicate requested space",
+				)
+			}
+			seenSpaces[id] = true
+		}
 	}
 
-	return &parkingv1.DeleteSpaceResponse{}, nil
-}
+	// Temporary dummy allocation data.
+	usedSpaces := make(map[string]bool)
+	reservations := make([]*parkingv1.Reservation, 0, len(inputs))
 
-// CreateReservation returns a dummy reservation.
-// No actual parking state is changed in Part I.
-func (s *ParkingServer) CreateReservation(
-	ctx context.Context,
-	req *parkingv1.CreateReservationRequest,
-) (*parkingv1.CreateReservationResponse, error) {
-	s.identifyServer(ctx)
+	created := time.Date(2026, 11, 14, 10, 0, 0, 0, time.UTC)
+	expires := created.Add(30 * time.Minute)
 
-	spaceID := "P01"
+	for i, input := range inputs {
+		spaceID := input.GetSpaceId()
 
-	// Manual reservation: use the requested space.
-	if req.SpaceId != nil {
-		spaceID = req.GetSpaceId()
+		if input.SpaceId == nil {
+			switch {
+			case !usedSpaces["P01"]:
+				spaceID = "P01"
+			case input.GetHasAccessiblePermit() && !usedSpaces["P15"]:
+				spaceID = "P15"
+			default:
+				return nil, status.Error(
+					codes.FailedPrecondition, "no eligible space available",
+				)
+			}
+		}
+
+		if spaceID == "P99999" {
+			return nil, status.Error(
+				codes.NotFound, "parking space not found",
+			)
+		}
+
+		if spaceID == "P02" || usedSpaces[spaceID] {
+			return nil, status.Error(
+				codes.FailedPrecondition, "parking space already reserved",
+			)
+		}
+
+		if spaceID == "P15" && !input.GetHasAccessiblePermit() {
+			return nil, status.Error(
+				codes.PermissionDenied,
+				"accessible parking permit required",
+			)
+		}
+
+		usedSpaces[spaceID] = true
+
+		reservations = append(reservations, &parkingv1.Reservation{
+			ReservationId:       fmt.Sprintf("R%d-%s", 1001+i, s.NodeID),
+			SpaceId:             spaceID,
+			LicensePlate:        input.GetLicensePlate(),
+			HasAccessiblePermit: input.GetHasAccessiblePermit(),
+			CreationTime:        timestamppb.New(created),
+			ExpirationTime:      timestamppb.New(expires),
+		})
 	}
 
-	// Simulate a nonexistent parking space.
-	if spaceID == "P99999" {
-		return nil, status.Error(
-			codes.NotFound,
-			"parking space not found",
-		)
-	}
-
-	// P02 is reserved in our dummy dataset.
-	if spaceID == "P02" {
-		return nil, status.Error(
-			codes.AlreadyExists,
-			"parking space already reserved",
-		)
-	}
-
-	// P15 represents an accessible parking space.
-	if spaceID == "P15" && !req.GetHasAccessiblePermit() {
-		return nil, status.Error(
-			codes.PermissionDenied,
-			"accessible parking permit required",
-		)
-	}
-
-	// Fixed dummy values, not real reservation state.
-	reservation := &parkingv1.Reservation{
-		ReservationId:       "R1001-" + s.NodeID,
-		SpaceId:             spaceID,
-		LicensePlate:        req.GetLicensePlate(),
-		HasAccessiblePermit: req.GetHasAccessiblePermit(),
-		CreatedAt:           "2026-11-14T10:00:00Z",
-		ExpiresAt:           "2026-11-14T10:30:00Z",
-	}
-
-	return &parkingv1.CreateReservationResponse{
-		Reservation: reservation,
+	return &parkingv1.CreateReservationsResponse{
+		Reservations: reservations,
 	}, nil
 }
 
@@ -309,8 +363,8 @@ func (s *ParkingServer) GetReservation(
 		SpaceId:             "P15",
 		LicensePlate:        "1234567",
 		HasAccessiblePermit: true,
-		CreatedAt:           "2026-11-14T10:00:00Z",
-		ExpiresAt:           "2026-11-14T10:30:00Z",
+		CreationTime:        timestamppb.New(time.Date(2026, 11, 14, 10, 0, 0, 0, time.UTC)),
+		ExpirationTime:      timestamppb.New(time.Date(2026, 11, 14, 10, 30, 0, 0, time.UTC)),
 	}
 
 	return &parkingv1.GetReservationResponse{

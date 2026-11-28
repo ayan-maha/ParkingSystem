@@ -1,25 +1,67 @@
-
 syntax = "proto3";
 
 package parking.v1;
 
+import "google/protobuf/timestamp.proto";
+
 option go_package = "github.com/ayan-maha/ParkingSystem/gen/parking/v1;parkingv1";
 
+// Parking management and reservation service.
 service ParkingService {
-  rpc ListSpaces(ListSpacesRequest) returns (stream ListSpacesResponse);
-  rpc GetSpace(GetSpaceRequest) returns (GetSpaceResponse);
-  rpc CreateSpace(CreateSpaceRequest) returns (CreateSpaceResponse);
-  // One request, one atomic batch command in Part II.
-  rpc CreateSpacesBatch(CreateSpacesBatchRequest) returns (CreateSpacesBatchResponse);
-  rpc PutSpace(PutSpaceRequest) returns (PutSpaceResponse);
-  rpc DeleteSpace(DeleteSpaceRequest) returns (DeleteSpaceResponse);
 
-  rpc CreateReservation(CreateReservationRequest) returns (CreateReservationResponse);
-  rpc GetReservation(GetReservationRequest) returns (GetReservationResponse);
-  rpc CancelReservation(CancelReservationRequest) returns (CancelReservationResponse);
+  // List parking spaces matching optional filters.
+  // Results are returned in deterministic space ID order.
+  // The last message has fin = true.
+  // INVALID_ARGUMENT: Invalid filter.
+  rpc ListSpaces(ListSpacesRequest)
+      returns (stream ListSpacesResponse);
 
-  rpc GetParkingStats(GetParkingStatsRequest) returns (GetParkingStatsResponse);
+  // Retrieve one parking space.
+  // INVALID_ARGUMENT: Invalid space ID.
+  // NOT_FOUND: Space does not exist.
+  rpc GetSpace(GetSpaceRequest)
+      returns (GetSpaceResponse);
+
+  // Create, create-or-update, or delete a parking space.
+  // INVALID_ARGUMENT: Invalid ID, type, or missing action.
+  // ALREADY_EXISTS: A create operation targets an existing space.
+  // NOT_FOUND: A delete operation targets a missing space.
+  // FAILED_PRECONDITION: Modification or deletion of a reserved space.
+  rpc EditSpace(EditSpaceRequest)
+      returns (EditSpaceResponse);
+
+  // Create one or more reservations atomically.
+  // All reservations succeed, or none are created.
+  // Results preserve the input order.
+  // INVALID_ARGUMENT: Invalid input or duplicate group members.
+  // NOT_FOUND: Requested parking space does not exist.
+  // ALREADY_EXISTS: Vehicle already has an active reservation.
+  // FAILED_PRECONDITION: Requested space is unavailable,
+  //                      or no suitable space is available.
+  // PERMISSION_DENIED: Accessible parking permit is required.
+  rpc CreateReservations(CreateReservationsRequest)
+      returns (CreateReservationsResponse);
+
+  // Retrieve an active reservation.
+  // INVALID_ARGUMENT: Invalid reservation ID.
+  // NOT_FOUND: Reservation is missing or expired.
+  rpc GetReservation(GetReservationRequest)
+      returns (GetReservationResponse);
+
+  // Cancel an active reservation and release its parking space.
+  // INVALID_ARGUMENT: Invalid reservation ID.
+  // NOT_FOUND: Reservation is missing or expired.
+  rpc CancelReservation(CancelReservationRequest)
+      returns (CancelReservationResponse);
+
+  // Retrieve current parking lot statistics.
+  rpc GetParkingStats(GetParkingStatsRequest)
+      returns (GetParkingStatsResponse);
 }
+
+// ==================================================
+// Shared domain types
+// ==================================================
 
 enum SpaceType {
   SPACE_TYPE_UNSPECIFIED = 0;
@@ -45,8 +87,14 @@ message Reservation {
   string space_id = 2;
   string license_plate = 3;
   bool has_accessible_permit = 4;
-  string created_at = 5;
-  string expires_at = 6;
+
+  // Field numbers and names from the previous string
+  // representation are reserved.
+  reserved 5, 6;
+  reserved "created_at", "expires_at";
+
+  google.protobuf.Timestamp creation_time = 7;
+  google.protobuf.Timestamp expiration_time = 8;
 }
 
 message ParkingStats {
@@ -57,10 +105,10 @@ message ParkingStats {
   int32 accessible_spaces = 5;
 }
 
+// ==================================================
+// 1. List parking spaces
+// ==================================================
 
-//
-// 1. List all parking spaces
-//
 message ListSpacesRequest {
   optional SpaceType type = 1;
   optional SpaceStatus status = 2;
@@ -68,12 +116,16 @@ message ListSpacesRequest {
 
 message ListSpacesResponse {
   ParkingSpace space = 1;
+
+  // True on the final message only.
+  // May be true without a parking space.
   bool fin = 2;
 }
 
-//
+// ==================================================
 // 2. Get one parking space
-//
+// ==================================================
+
 message GetSpaceRequest {
   string space_id = 1;
 }
@@ -82,61 +134,67 @@ message GetSpaceResponse {
   ParkingSpace space = 1;
 }
 
-//
-// 3. Create a parking space
-//
-message CreateSpaceInput {
+// ==================================================
+// 3. Edit a parking space
+// ==================================================
+
+message CreateSpaceAction {
+  SpaceType type = 1;
+}
+
+message PutSpaceAction {
+  SpaceType type = 1;
+}
+
+message DeleteSpaceAction {
+}
+
+message EditSpaceRequest {
   string space_id = 1;
-  SpaceType type = 2;
+
+  oneof action {
+    CreateSpaceAction create = 2;
+    PutSpaceAction put = 3;
+    DeleteSpaceAction delete = 4;
+  }
 }
 
-message CreateSpaceRequest {
-  CreateSpaceInput space = 1;
-}
-
-message CreateSpaceResponse {
+message EditSpaceResponse {
+  // Unset after a successful deletion.
   ParkingSpace space = 1;
-}
 
-//
-// 4. Create or update a parking space (PUT)
-//
-message PutSpaceRequest {
-  string space_id = 1;
-  SpaceType type = 2;
-}
-
-message PutSpaceResponse {
-  ParkingSpace space = 1;
+  // True if a new parking space was created.
   bool created = 2;
 }
 
-//
-// 5. Delete a parking space
-//
-message DeleteSpaceRequest {
-  string space_id = 1;
-}
+// ==================================================
+// 4. Create individual or group reservations
+// ==================================================
 
-message DeleteSpaceResponse {
-}
-
-//
-// 6. Create a parking reservation
-//
-message CreateReservationRequest {
+message ReservationInput {
   string license_plate = 1;
   bool has_accessible_permit = 2;
+
+  // If omitted, a suitable space is allocated
+  // automatically.
   optional string space_id = 3;
 }
 
-message CreateReservationResponse {
-  Reservation reservation = 1;
+message CreateReservationsRequest {
+  // One item for an individual reservation.
+  // Multiple items for an atomic group reservation.
+  repeated ReservationInput reservations = 1;
 }
 
-//
-// 7. Get an existing reservation
-//
+message CreateReservationsResponse {
+  // One reservation per input, in input order.
+  repeated Reservation reservations = 1;
+}
+
+// ==================================================
+// 5. Get an existing reservation
+// ==================================================
+
 message GetReservationRequest {
   string reservation_id = 1;
 }
@@ -145,9 +203,10 @@ message GetReservationResponse {
   Reservation reservation = 1;
 }
 
-//
-// 8. Cancel a reservation
-//
+// ==================================================
+// 6. Cancel a reservation
+// ==================================================
+
 message CancelReservationRequest {
   string reservation_id = 1;
 }
@@ -155,24 +214,13 @@ message CancelReservationRequest {
 message CancelReservationResponse {
 }
 
-//
-// 9. Get parking lot statistics
-//
+// ==================================================
+// 7. Parking statistics
+// ==================================================
+
 message GetParkingStatsRequest {
 }
 
 message GetParkingStatsResponse {
   ParkingStats stats = 1;
-}
-
-// Create all inputs together or fail the whole request; results preserve input order.
-// Part I returns dummy results without persisting changes.
-message CreateSpacesBatchRequest {
-  reserved 1, 2;
-  reserved "space_id", "type";
-  repeated CreateSpaceInput spaces = 3; // At least one item; IDs must be unique.
-}
-
-message CreateSpacesBatchResponse {
-  repeated ParkingSpace spaces = 1;
 }
