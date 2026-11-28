@@ -11,18 +11,34 @@ import (
 	"time"
 
 	parkingv1 "github.com/ayan-maha/ParkingSystem/gen/parking/v1"
+	"github.com/ayan-maha/ParkingSystem/internal/executor"
 	"github.com/ayan-maha/ParkingSystem/internal/grpcsvc"
 	"github.com/ayan-maha/ParkingSystem/internal/httpapi"
+	"github.com/ayan-maha/ParkingSystem/internal/sm"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/test/bufconn"
+	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 // Exercise the generated REST layer, validation, and real gRPC streams together.
-func TestParkingAPI(t *testing.T) {
+// Create an independent HTTP handler connected to real parking state.
+func newParkingHandler(t *testing.T, state *parkingv1.State) http.Handler {
+	t.Helper()
+
+	ctx, cancel := context.WithCancel(context.Background())
+
+	e := executor.New(state)
+	go e.Run(ctx)
+
+	t.Cleanup(func() {
+		cancel()
+		<-e.Done()
+	})
+
 	lis := bufconn.Listen(1024 * 1024)
 	server := grpc.NewServer()
-	parkingv1.RegisterParkingServiceServer(server, grpcsvc.NewParking("n1"))
+	parkingv1.RegisterParkingServiceServer(server, grpcsvc.NewParking("n1", e))
 	go func() { _ = server.Serve(lis) }()
 	t.Cleanup(func() { server.Stop(); _ = lis.Close() })
 	conn, err := grpc.NewClient("passthrough:///parking", grpc.WithTransportCredentials(insecure.NewCredentials()),
@@ -31,7 +47,51 @@ func TestParkingAPI(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = conn.Close() })
-	handler := httpapi.NewHTTPHandler(parkingv1.NewParkingServiceClient(conn), http.NewServeMux())
+	return httpapi.NewHTTPHandler(
+		parkingv1.NewParkingServiceClient(conn),
+		http.NewServeMux(),
+	)
+}
+
+// Create the initial state expected by the HTTP validation tests.
+func parkingFixture() *parkingv1.State {
+
+	state := sm.NewState()
+
+	regular := parkingv1.SpaceType_SPACE_TYPE_REGULAR
+	accessible := parkingv1.SpaceType_SPACE_TYPE_ACCESSIBLE
+
+	state.Spaces["P01"] = &parkingv1.StoredSpace{
+		SpaceId: "P01",
+		Type:    regular,
+	}
+
+	state.Spaces["P02"] = &parkingv1.StoredSpace{
+		SpaceId: "P02",
+		Type:    regular,
+	}
+
+	state.Spaces["P15"] = &parkingv1.StoredSpace{
+		SpaceId: "P15",
+		Type:    accessible,
+	}
+
+	now := time.Now().UTC()
+
+	state.Reservations["R0001"] = &parkingv1.StoredReservation{
+		ReservationId:  "R0001",
+		SpaceId:        "P02",
+		LicensePlate:   "9999999",
+		CreationTime:   timestamppb.New(now),
+		ExpirationTime: timestamppb.New(now.Add(30 * time.Minute)),
+	}
+
+	state.LastReservationNumber = 1
+
+	return state
+}
+
+func TestParkingAPI(t *testing.T) {
 
 	cases := []struct {
 		name, method, path, body string
@@ -74,13 +134,15 @@ func TestParkingAPI(t *testing.T) {
 		{"put reserved unchanged", "PUT", "/v1/spaces/P02", `{"type":"REGULAR"}`, 200, `"RESERVED"`},
 		{"put reserved conflict", "PUT", "/v1/spaces/P02", `{"type":"ACCESSIBLE"}`, 409, ""},
 		{"delete", "DELETE", "/v1/spaces/P01", "", 204, ""},
-		{"forwarded reservation", "POST", "/v1/reservations", `{"licensePlate":"123","hasAccessiblePermit":false}`, 201, `"R1001-n1"`},
+		{"automatic reservation", "POST", "/v1/reservations", `{"licensePlate":"123","hasAccessiblePermit":false}`, 201, `"R0002"`},
 		{"permit required field", "POST", "/v1/reservations", `{"licensePlate":"123"}`, 400, ""},
 		{"empty plate", "POST", "/v1/reservations", `{"licensePlate":"","hasAccessiblePermit":false}`, 400, ""},
 		{"permit forbidden", "POST", "/v1/reservations", `{"licensePlate":"123","hasAccessiblePermit":false,"spaceId":"P15"}`, 403, ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			handler := newParkingHandler(t, parkingFixture())
+
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
 			req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body)).WithContext(ctx)
@@ -110,6 +172,8 @@ func TestParkingAPI(t *testing.T) {
 	}
 
 	t.Run("group response order", func(t *testing.T) {
+		handler := newParkingHandler(t, parkingFixture())
+
 		req := httptest.NewRequest(
 			http.MethodPost,
 			"/v1/reservations/groups",
@@ -171,6 +235,8 @@ func TestParkingAPI(t *testing.T) {
 	})
 
 	t.Run("old batch route removed", func(t *testing.T) {
+		handler := newParkingHandler(t, parkingFixture())
+
 		req := httptest.NewRequest(http.MethodPost, "/v1/spaces/batch", strings.NewReader(`{"spaces":[{"spaceId":"P30","type":"REGULAR"}]}`))
 		req.Header.Set("Content-Type", "application/json")
 		w := httptest.NewRecorder()
@@ -181,6 +247,8 @@ func TestParkingAPI(t *testing.T) {
 	})
 
 	t.Run("unsupported method", func(t *testing.T) {
+		handler := newParkingHandler(t, parkingFixture())
+
 		req := httptest.NewRequest(http.MethodPatch, "/v1/spaces/P01", strings.NewReader(`{"type":"REGULAR"}`))
 		req.Header.Set("Content-Type", "application/json")
 		w := httptest.NewRecorder()

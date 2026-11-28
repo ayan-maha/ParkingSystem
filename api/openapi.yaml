@@ -167,7 +167,7 @@ paths:
         The request supplies the complete writable configuration (type).
         Status and reservation association are managed by the service.
         Repeating a PUT with the same type leaves its state unchanged.
-        Part I returns dummy results without storing changes.
+        Reservations are created atomically in the parking state.
 
       parameters:
         - name: spaceId
@@ -432,7 +432,7 @@ paths:
           description: Unique identifier of the reservation
           schema:
             type: string
-          example: R1001
+          example: R0001
       responses:
         '200':
           description: Reservation found
@@ -480,7 +480,7 @@ paths:
           description: Unique identifier of the reservation
           schema:
             type: string
-          example: R1001
+          example: R0001
       responses:
         '204':
           description: Reservation successfully canceled
@@ -571,7 +571,7 @@ components:
           example: AVAILABLE
         reservationId:
           type: string
-          example: R1001
+          example: R0001
 
     Reservation:
       type: object
@@ -585,7 +585,7 @@ components:
       properties:
         reservationId:
           type: string
-          example: R1001
+          example: R0001
         spaceId:
           type: string
           minLength: 1

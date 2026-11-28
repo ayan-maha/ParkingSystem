@@ -1,90 +1,206 @@
-// PART II, STEP 1 — The state machine: its state and its commands.
+// Part II: Smart Parking state machine.
 //
-// This is the running EXAMPLE (the key-value store); replace it with your own
-// service. Rules shown here:
-//   * the state machine has its OWN messages (State, Command, Result); the
-//     gRPC service converts its requests into commands (internal/grpcsvc)
-//   * ONE message, Command, describes every kind of command
-//   * a batch operation of the API (several ops, all or nothing) is ONE command
-//   * results are data (a code), not Go errors: every replica computes the same
-//   * Snapshot = the whole state, to save it and to load it again
+// State and commands are independent of the transport layer.
+// All state changes are performed through deterministic command execution.
 
-// Shown in the assignment PDF: §V, p. L
 syntax = "proto3";
-package kvs.v1;
-import "kvs/v1/kvs.proto"; // reused: Entry, KeyList, KeyRange, SortOrder
-option go_package = "github.com/ayan-maha/ParkingSystem/gen/kvs/v1;kvsv1";
 
-// ---- State ----------------------------------------------------------------
-message State {
-  map<string, Entry> entries = 1;  // key -> entry (value + version)
+package parking.v1;
+
+import "parking/v1/parking.proto";
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/ayan-maha/ParkingSystem/gen/parking/v1;parkingv1";
+
+// ==================================================
+// Stored application state
+// ==================================================
+
+// Internal representation of a parking space.
+// Availability is derived from active reservations.
+message StoredSpace {
+  string space_id = 1;
+  SpaceType type = 2;
 }
+
+// Internal representation of an active reservation.
+// Each reservation is stored exactly once.
+message StoredReservation {
+  string reservation_id = 1;
+  string space_id = 2;
+  string license_plate = 3;
+  bool has_accessible_permit = 4;
+  google.protobuf.Timestamp creation_time = 5;
+  google.protobuf.Timestamp expiration_time = 6;
+}
+
+// Complete application state.
+message State {
+  // Parking space ID -> parking space.
+  map<string, StoredSpace> spaces = 1;
+
+  // Reservation ID -> active reservation.
+  map<string, StoredReservation> reservations = 2;
+
+  // Counter used for deterministic reservation IDs.
+  // Zero represents the initial empty state.
+  uint64 last_reservation_number = 3;
+}
+
+// Complete snapshot of the state machine.
 message Snapshot {
   State state = 1;
-  int64 applied = 2;               // commands applied to reach this state
+
+  // Number of commands applied to reach this snapshot.
+  int64 applied = 2;
 }
 
-// ---- Commands -------------------------------------------------------------
+// ==================================================
+// Commands
+// ==================================================
+
+// Every operation is represented by one command.
 message Command {
   oneof kind {
-    Read read = 1;                 // a query: changes nothing
-    Write write = 2;               // 1..n mutations, all or nothing, in order
-  }
-}
-message Read {
-  oneof select {
-    string key = 1;                // exactly one key (NOT_FOUND if missing)
-    KeyList keys = 2;              // several keys (missing ones are skipped)
-    string prefix = 3;
-    KeyRange range = 4;            // [from, to)
-  }
-  SortOrder sort = 5;
-  int32 limit = 6;                 // 0 = no limit
-  bool keys_only = 7;
-  Entry start_after = 8;           // paging: only entries after this one
-}
-message Write {
-  repeated Mutation mutations = 1; // 1-100
-}
-message Mutation {
-  string key = 1;
-  oneof change {
-    string set = 2;
-    string append = 3;             // to "" if the key is missing
-    int64 increment = 4;           // from 0 if the key is missing
-    bool delete = 5;               // a missing key is not an error
-  }
-  Condition condition = 6;         // unset = always
-}
-message Condition {
-  oneof check {
-    int64 version = 1;             // the key is at this version; 0 = absent
-    bool exists = 2;               // the key exists (any version)
+    ListSpacesCommand list_spaces = 1;
+    GetSpaceCommand get_space = 2;
+    EditSpaceCommand edit_space = 3;
+    CreateReservationsCommand create_reservations = 4;
+    GetReservationCommand get_reservation = 5;
+    CancelReservationCommand cancel_reservation = 6;
+    GetParkingStatsCommand get_parking_stats = 7;
+    ExpireReservationsCommand expire_reservations = 8;
   }
 }
 
-// ---- What a command returns -----------------------------------------------
-enum Code {
-  CODE_OK = 0;
-  CODE_NOT_FOUND = 1;              // -> gRPC NOT_FOUND           -> HTTP 404
-  CODE_FAILED_PRECONDITION = 2;    // -> gRPC FAILED_PRECONDITION -> HTTP 412
-  CODE_INVALID_ARGUMENT = 3;       // -> gRPC INVALID_ARGUMENT    -> HTTP 400
+// Read parking spaces with optional filters.
+message ListSpacesCommand {
+  optional SpaceType type = 1;
+  optional SpaceStatus status = 2;
 }
+
+// Read one parking space.
+message GetSpaceCommand {
+  string space_id = 1;
+}
+
+// Create, create-or-update or delete a parking space.
+message EditSpaceCommand {
+  string space_id = 1;
+
+  oneof action {
+    CreateSpaceAction create = 2;
+    PutSpaceAction put = 3;
+    DeleteSpaceAction delete = 4;
+  }
+}
+
+// Internal reservation input.
+message ReservationCommandInput {
+  string license_plate = 1;
+  bool has_accessible_permit = 2;
+  optional string space_id = 3;
+}
+
+// Create one or more reservations atomically.
+message CreateReservationsCommand {
+  repeated ReservationCommandInput reservations = 1;
+
+  // Supplied externally, never obtained from the clock
+  // inside deterministic command execution.
+  google.protobuf.Timestamp creation_time = 2;
+}
+
+// Read an active reservation.
+message GetReservationCommand {
+  string reservation_id = 1;
+}
+
+// Cancel an active reservation.
+message CancelReservationCommand {
+  string reservation_id = 1;
+}
+
+// Read statistics derived from the current state.
+message GetParkingStatsCommand {
+}
+
+// Internal command that removes expired reservations.
+message ExpireReservationsCommand {
+  // Remove reservations whose expiration time is
+  // less than or equal to this supplied timestamp.
+  google.protobuf.Timestamp cutoff_time = 1;
+}
+
+// ==================================================
+// Deterministic command results
+// ==================================================
+
+enum ResultCode {
+  RESULT_CODE_OK = 0;
+  RESULT_CODE_INVALID_ARGUMENT = 1;
+  RESULT_CODE_NOT_FOUND = 2;
+  RESULT_CODE_ALREADY_EXISTS = 3;
+  RESULT_CODE_FAILED_PRECONDITION = 4;
+  RESULT_CODE_PERMISSION_DENIED = 5;
+  RESULT_CODE_INTERNAL = 6;
+}
+
+// Result of listing parking spaces.
+message ListSpacesResult {
+  repeated ParkingSpace spaces = 1;
+}
+
+// Result of reading one parking space.
+message GetSpaceResult {
+  ParkingSpace space = 1;
+}
+
+// Result of a space modification.
+message EditSpaceResult {
+  // Unset following deletion.
+  ParkingSpace space = 1;
+
+  // True when a new space was created.
+  bool created = 2;
+}
+
+// Results preserve the original reservation input order.
+message CreateReservationsResult {
+  repeated Reservation reservations = 1;
+}
+
+// Result of reading one reservation.
+message GetReservationResult {
+  Reservation reservation = 1;
+}
+
+message CancelReservationResult {
+}
+
+message GetParkingStatsResult {
+  ParkingStats stats = 1;
+}
+
+// Expired reservation identifiers in deterministic order.
+message ExpireReservationsResult {
+  repeated string reservation_ids = 1;
+}
+
+// Application-level result.
+// Errors are represented as data rather than Go errors.
 message Result {
-  Code code = 1;
-  string message = 2;              // why it failed (for people)
-  repeated Entry entries = 3;      // read: the matches, sorted
-  bool more = 4;                   // read: entries beyond `limit` exist
-  repeated Change changes = 5;     // write: one per mutation, in order
-  Conflict conflict = 6;           // FAILED_PRECONDITION: the failed condition
-}
-message Conflict {
-  int32 mutation = 1;              // its index in the Write
-  string key = 2;
-  optional int64 current = 3;      // the key's version now; unset = absent
-}
-message Change {
-  Entry entry = 1;                 // the entry after the mutation; unset if deleted
-  bool created = 2;                // the key did not exist before
-  bool deleted = 3;                // delete: the key existed
+  ResultCode code = 1;
+  string message = 2;
+
+  oneof value {
+    ListSpacesResult list_spaces = 3;
+    GetSpaceResult get_space = 4;
+    EditSpaceResult edit_space = 5;
+    CreateReservationsResult create_reservations = 6;
+    GetReservationResult get_reservation = 7;
+    CancelReservationResult cancel_reservation = 8;
+    GetParkingStatsResult get_parking_stats = 9;
+    ExpireReservationsResult expire_reservations = 10;
+  }
 }

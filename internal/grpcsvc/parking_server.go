@@ -2,13 +2,11 @@ package grpcsvc
 
 import (
 	"context"
-	"fmt"
-	"strings"
+	"errors"
 	"time"
 
-	"google.golang.org/protobuf/types/known/timestamppb"
-
 	parkingv1 "github.com/ayan-maha/ParkingSystem/gen/parking/v1"
+	"github.com/ayan-maha/ParkingSystem/internal/executor"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -16,24 +14,131 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-// ParkingServer implements our Smart Parking gRPC service.
+// ParkingServer implements the Smart Parking gRPC service.
 type ParkingServer struct {
 	parkingv1.UnimplementedParkingServiceServer
 
 	NodeID string
+	exec   *executor.Executor
 }
 
-// NewParking creates a parking server with a node identifier.
-func NewParking(nodeID string) *ParkingServer {
-	return &ParkingServer{NodeID: nodeID}
+// NewParking creates a server connected to a command executor.
+func NewParking(
+	nodeID string,
+	exec *executor.Executor,
+) *ParkingServer {
+	return &ParkingServer{
+		NodeID: nodeID,
+		exec:   exec,
+	}
 }
 
-// identifyServer sends the responding server's ID as gRPC metadata.
+// identifyServer identifies the responding node.
 func (s *ParkingServer) identifyServer(ctx context.Context) {
-	_ = grpc.SetHeader(ctx, metadata.Pairs("x-node-id", s.NodeID))
+	_ = grpc.SetHeader(
+		ctx,
+		metadata.Pairs("x-node-id", s.NodeID),
+	)
 }
 
-// GetSpace returns dummy parking-space information.
+// executorError converts executor failures into transport errors.
+func executorError(err error) error {
+	if err == nil {
+		return nil
+	}
+
+	switch {
+	case errors.Is(err, context.Canceled):
+		return status.Error(codes.Canceled, err.Error())
+
+	case errors.Is(err, context.DeadlineExceeded):
+		return status.Error(codes.DeadlineExceeded, err.Error())
+
+	case errors.Is(err, executor.ErrStopped):
+		return status.Error(codes.Unavailable, err.Error())
+
+	default:
+		return status.Error(codes.Internal, err.Error())
+	}
+}
+
+// submit sends a command through the executor.
+// Time is obtained outside the deterministic state machine.
+func (s *ParkingServer) submit(
+	ctx context.Context,
+	cmd *parkingv1.Command,
+	now time.Time,
+) (*parkingv1.Result, error) {
+
+	if s.exec == nil {
+		return nil, status.Error(
+			codes.Unavailable,
+			"parking executor unavailable",
+		)
+	}
+
+	result, err := s.exec.SubmitWithExpiration(
+		ctx,
+		expireReservationsCommand(now),
+		cmd,
+	)
+
+	if err != nil {
+		return nil, executorError(err)
+	}
+
+	if err := resultError(result); err != nil {
+		return nil, err
+	}
+
+	return result, nil
+}
+
+// ListSpaces streams the matching spaces followed by fin=true.
+func (s *ParkingServer) ListSpaces(
+	req *parkingv1.ListSpacesRequest,
+	stream grpc.ServerStreamingServer[parkingv1.ListSpacesResponse],
+) error {
+
+	ctx := stream.Context()
+	s.identifyServer(ctx)
+
+	result, err := s.submit(
+		ctx,
+		listSpacesCommand(req),
+		time.Now().UTC(),
+	)
+
+	if err != nil {
+		return err
+	}
+
+	list := result.GetListSpaces()
+
+	if list == nil {
+		return status.Error(
+			codes.Internal,
+			"missing list spaces result",
+		)
+	}
+
+	for _, space := range list.GetSpaces() {
+		if err := stream.Send(
+			&parkingv1.ListSpacesResponse{
+				Space: space,
+			},
+		); err != nil {
+			return err
+		}
+	}
+
+	// Always send the terminal message, including empty lists.
+	return stream.Send(&parkingv1.ListSpacesResponse{
+		Fin: true,
+	})
+}
+
+// GetSpace reads one parking space.
 func (s *ParkingServer) GetSpace(
 	ctx context.Context,
 	req *parkingv1.GetSpaceRequest,
@@ -41,368 +146,185 @@ func (s *ParkingServer) GetSpace(
 
 	s.identifyServer(ctx)
 
-	// Simulate a nonexistent parking space.
-	if req.GetSpaceId() == "P99999" {
+	result, err := s.submit(
+		ctx,
+		getSpaceCommand(req),
+		time.Now().UTC(),
+	)
+
+	if err != nil {
+		return nil, err
+	}
+
+	data := result.GetGetSpace()
+
+	if data == nil || data.GetSpace() == nil {
 		return nil, status.Error(
-			codes.NotFound,
-			"parking space not found",
+			codes.Internal,
+			"missing parking space result",
 		)
 	}
 
-	// Return dummy information.
-	spaceType := parkingv1.SpaceType_SPACE_TYPE_REGULAR
-	spaceStatus := parkingv1.SpaceStatus_SPACE_STATUS_AVAILABLE
-
-	if req.GetSpaceId() == "P15" {
-		spaceType = parkingv1.SpaceType_SPACE_TYPE_ACCESSIBLE
-	}
-
-	if req.GetSpaceId() == "P02" {
-		spaceStatus = parkingv1.SpaceStatus_SPACE_STATUS_RESERVED
-	}
-
-	space := &parkingv1.ParkingSpace{
-		SpaceId: req.GetSpaceId(),
-		Type:    spaceType,
-		Status:  spaceStatus,
-	}
-
 	return &parkingv1.GetSpaceResponse{
-		Space: space,
+		Space: data.GetSpace(),
 	}, nil
 }
 
-// ListSpaces returns a dummy list of parking spaces.
-func (s *ParkingServer) ListSpaces(
-	req *parkingv1.ListSpacesRequest,
-	stream grpc.ServerStreamingServer[parkingv1.ListSpacesResponse],
-) error {
-	ctx := stream.Context()
-	s.identifyServer(ctx)
-
-	spaces := []*parkingv1.ParkingSpace{
-		{
-			SpaceId: "P01",
-			Type:    parkingv1.SpaceType_SPACE_TYPE_REGULAR,
-			Status:  parkingv1.SpaceStatus_SPACE_STATUS_AVAILABLE,
-		},
-		{
-			SpaceId: "P02",
-			Type:    parkingv1.SpaceType_SPACE_TYPE_REGULAR,
-			Status:  parkingv1.SpaceStatus_SPACE_STATUS_RESERVED,
-		},
-		{
-			SpaceId: "P15",
-			Type:    parkingv1.SpaceType_SPACE_TYPE_ACCESSIBLE,
-			Status:  parkingv1.SpaceStatus_SPACE_STATUS_AVAILABLE,
-		},
-	}
-
-	// Apply optional filters to dummy data.
-	// Send one reply per matching space.
-
-	for _, space := range spaces {
-		if req.Type != nil && space.Type != req.GetType() {
-			continue
-		}
-
-		if req.Status != nil && space.Status != req.GetStatus() {
-			continue
-		}
-
-		if err := stream.Send(&parkingv1.ListSpacesResponse{Space: space}); err != nil {
-			return err
-		}
-	}
-
-	return stream.Send(&parkingv1.ListSpacesResponse{
-		Fin: true,
-	})
-}
-
-// validSpaceID checks the parking space identifier format.
-func validSpaceID(id string) bool {
-	if len(id) < 2 || id[0] != 'P' {
-		return false
-	}
-	for _, c := range id[1:] {
-		if c < '0' || c > '9' {
-			return false
-		}
-	}
-	return true
-}
-
-// validSpaceType checks the supported parking space types.
-func validSpaceType(t parkingv1.SpaceType) bool {
-	return t == parkingv1.SpaceType_SPACE_TYPE_REGULAR ||
-		t == parkingv1.SpaceType_SPACE_TYPE_ACCESSIBLE
-}
-
-// EditSpace handles creation, create-or-update and deletion.
-// These are temporary dummy responses until Part II.
+// EditSpace creates, updates or deletes a parking space.
 func (s *ParkingServer) EditSpace(
 	ctx context.Context,
 	req *parkingv1.EditSpaceRequest,
 ) (*parkingv1.EditSpaceResponse, error) {
+
 	s.identifyServer(ctx)
 
-	id := req.GetSpaceId()
+	result, err := s.submit(
+		ctx,
+		editSpaceCommand(req),
+		time.Now().UTC(),
+	)
 
-	if !validSpaceID(id) {
-		return nil, status.Error(
-			codes.InvalidArgument, "invalid parking space ID",
-		)
+	if err != nil {
+		return nil, err
 	}
 
-	space := &parkingv1.ParkingSpace{
-		SpaceId: id,
-		Status:  parkingv1.SpaceStatus_SPACE_STATUS_AVAILABLE,
-	}
+	data := result.GetEditSpace()
 
-	created := false
-
-	switch action := req.GetAction().(type) {
-
-	case *parkingv1.EditSpaceRequest_Create:
-		space.Type = action.Create.GetType()
-
-		if !validSpaceType(space.Type) {
-			return nil, status.Error(
-				codes.InvalidArgument, "invalid parking space type",
-			)
-		}
-
-		if id == "P02" {
-			return nil, status.Error(
-				codes.AlreadyExists, "parking space already exists",
-			)
-		}
-
-		created = true
-
-	case *parkingv1.EditSpaceRequest_Put:
-		space.Type = action.Put.GetType()
-
-		if !validSpaceType(space.Type) {
-			return nil, status.Error(
-				codes.InvalidArgument, "invalid parking space type",
-			)
-		}
-
-		if id == "P02" {
-			if space.Type != parkingv1.SpaceType_SPACE_TYPE_REGULAR {
-				return nil, status.Error(
-					codes.FailedPrecondition,
-					"cannot change the type of a reserved space",
-				)
-			}
-
-			space.Status = parkingv1.SpaceStatus_SPACE_STATUS_RESERVED
-		}
-
-		created = id == "P99"
-
-	case *parkingv1.EditSpaceRequest_Delete:
-		if id == "P99999" {
-			return nil, status.Error(
-				codes.NotFound, "parking space not found",
-			)
-		}
-
-		if id == "P02" {
-			return nil, status.Error(
-				codes.FailedPrecondition,
-				"cannot delete a reserved parking space",
-			)
-		}
-
-		return &parkingv1.EditSpaceResponse{}, nil
-
-	default:
+	if data == nil {
 		return nil, status.Error(
-			codes.InvalidArgument, "space action is required",
+			codes.Internal,
+			"missing edit space result",
 		)
 	}
 
 	return &parkingv1.EditSpaceResponse{
-		Space:   space,
-		Created: created,
+		Space:   data.GetSpace(),
+		Created: data.GetCreated(),
 	}, nil
 }
 
-// CreateReservations handles both individual and group reservations.
-// No actual parking state is changed until Part II.
+// CreateReservations handles individual and atomic group bookings.
 func (s *ParkingServer) CreateReservations(
 	ctx context.Context,
 	req *parkingv1.CreateReservationsRequest,
 ) (*parkingv1.CreateReservationsResponse, error) {
+
 	s.identifyServer(ctx)
 
-	inputs := req.GetReservations()
+	now := time.Now().UTC()
 
-	if len(inputs) == 0 {
+	result, err := s.submit(
+		ctx,
+		createReservationsCommand(req, now),
+		now,
+	)
+
+	if err != nil {
+		return nil, err
+	}
+
+	data := result.GetCreateReservations()
+
+	if data == nil {
 		return nil, status.Error(
-			codes.InvalidArgument, "at least one reservation is required",
+			codes.Internal,
+			"missing reservation creation result",
 		)
 	}
 
-	seenPlates := make(map[string]bool)
-	seenSpaces := make(map[string]bool)
-
-	// Validate group inputs.
-	for _, input := range inputs {
-		plate := input.GetLicensePlate()
-
-		if strings.TrimSpace(plate) == "" {
-			return nil, status.Error(
-				codes.InvalidArgument, "license plate is required",
-			)
-		}
-
-		if seenPlates[plate] {
-			return nil, status.Error(
-				codes.InvalidArgument, "duplicate license plate",
-			)
-		}
-		seenPlates[plate] = true
-
-		if input.SpaceId != nil {
-			id := input.GetSpaceId()
-
-			if !validSpaceID(id) {
-				return nil, status.Error(
-					codes.InvalidArgument, "invalid parking space ID",
-				)
-			}
-
-			if seenSpaces[id] {
-				return nil, status.Error(
-					codes.InvalidArgument, "duplicate requested space",
-				)
-			}
-			seenSpaces[id] = true
-		}
-	}
-
-	// Temporary dummy allocation data.
-	usedSpaces := make(map[string]bool)
-	reservations := make([]*parkingv1.Reservation, 0, len(inputs))
-
-	created := time.Date(2026, 11, 14, 10, 0, 0, 0, time.UTC)
-	expires := created.Add(30 * time.Minute)
-
-	for i, input := range inputs {
-		spaceID := input.GetSpaceId()
-
-		if input.SpaceId == nil {
-			switch {
-			case !usedSpaces["P01"]:
-				spaceID = "P01"
-			case input.GetHasAccessiblePermit() && !usedSpaces["P15"]:
-				spaceID = "P15"
-			default:
-				return nil, status.Error(
-					codes.FailedPrecondition, "no eligible space available",
-				)
-			}
-		}
-
-		if spaceID == "P99999" {
-			return nil, status.Error(
-				codes.NotFound, "parking space not found",
-			)
-		}
-
-		if spaceID == "P02" || usedSpaces[spaceID] {
-			return nil, status.Error(
-				codes.FailedPrecondition, "parking space already reserved",
-			)
-		}
-
-		if spaceID == "P15" && !input.GetHasAccessiblePermit() {
-			return nil, status.Error(
-				codes.PermissionDenied,
-				"accessible parking permit required",
-			)
-		}
-
-		usedSpaces[spaceID] = true
-
-		reservations = append(reservations, &parkingv1.Reservation{
-			ReservationId:       fmt.Sprintf("R%d-%s", 1001+i, s.NodeID),
-			SpaceId:             spaceID,
-			LicensePlate:        input.GetLicensePlate(),
-			HasAccessiblePermit: input.GetHasAccessiblePermit(),
-			CreationTime:        timestamppb.New(created),
-			ExpirationTime:      timestamppb.New(expires),
-		})
-	}
-
 	return &parkingv1.CreateReservationsResponse{
-		Reservations: reservations,
+		Reservations: data.GetReservations(),
 	}, nil
 }
 
-// GetReservation returns dummy reservation information.
+// GetReservation reads an active reservation.
 func (s *ParkingServer) GetReservation(
 	ctx context.Context,
 	req *parkingv1.GetReservationRequest,
 ) (*parkingv1.GetReservationResponse, error) {
+
 	s.identifyServer(ctx)
 
-	if req.GetReservationId() == "missing" {
+	result, err := s.submit(
+		ctx,
+		getReservationCommand(req),
+		time.Now().UTC(),
+	)
+
+	if err != nil {
+		return nil, err
+	}
+
+	data := result.GetGetReservation()
+
+	if data == nil || data.GetReservation() == nil {
 		return nil, status.Error(
-			codes.NotFound,
-			"reservation not found",
+			codes.Internal,
+			"missing reservation result",
 		)
 	}
 
-	reservation := &parkingv1.Reservation{
-		ReservationId:       req.GetReservationId(),
-		SpaceId:             "P15",
-		LicensePlate:        "1234567",
-		HasAccessiblePermit: true,
-		CreationTime:        timestamppb.New(time.Date(2026, 11, 14, 10, 0, 0, 0, time.UTC)),
-		ExpirationTime:      timestamppb.New(time.Date(2026, 11, 14, 10, 30, 0, 0, time.UTC)),
-	}
-
 	return &parkingv1.GetReservationResponse{
-		Reservation: reservation,
+		Reservation: data.GetReservation(),
 	}, nil
 }
 
-// CancelReservation returns a dummy successful cancellation.
+// CancelReservation removes an active reservation.
 func (s *ParkingServer) CancelReservation(
 	ctx context.Context,
 	req *parkingv1.CancelReservationRequest,
 ) (*parkingv1.CancelReservationResponse, error) {
+
 	s.identifyServer(ctx)
 
-	if req.GetReservationId() == "missing" {
+	result, err := s.submit(
+		ctx,
+		cancelReservationCommand(req),
+		time.Now().UTC(),
+	)
+
+	if err != nil {
+		return nil, err
+	}
+
+	if result.GetCancelReservation() == nil {
 		return nil, status.Error(
-			codes.NotFound,
-			"reservation not found",
+			codes.Internal,
+			"missing cancellation result",
 		)
 	}
 
 	return &parkingv1.CancelReservationResponse{}, nil
 }
 
-// GetParkingStats returns fixed dummy statistics.
+// GetParkingStats returns statistics derived from real state.
 func (s *ParkingServer) GetParkingStats(
 	ctx context.Context,
 	req *parkingv1.GetParkingStatsRequest,
 ) (*parkingv1.GetParkingStatsResponse, error) {
+
 	s.identifyServer(ctx)
 
+	result, err := s.submit(
+		ctx,
+		getParkingStatsCommand(req),
+		time.Now().UTC(),
+	)
+
+	if err != nil {
+		return nil, err
+	}
+
+	data := result.GetGetParkingStats()
+
+	if data == nil || data.GetStats() == nil {
+		return nil, status.Error(
+			codes.Internal,
+			"missing parking statistics result",
+		)
+	}
+
 	return &parkingv1.GetParkingStatsResponse{
-		Stats: &parkingv1.ParkingStats{
-			TotalSpaces:      100,
-			AvailableSpaces:  25,
-			ReservedSpaces:   75,
-			RegularSpaces:    90,
-			AccessibleSpaces: 10,
-		},
+		Stats: data.GetStats(),
 	}, nil
 }

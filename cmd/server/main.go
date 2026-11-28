@@ -24,6 +24,7 @@ import (
 
 	parkingv1 "github.com/ayan-maha/ParkingSystem/gen/parking/v1"
 	api "github.com/ayan-maha/ParkingSystem/internal/apidocs"
+	"github.com/ayan-maha/ParkingSystem/internal/executor"
 	"github.com/ayan-maha/ParkingSystem/internal/grpcsvc"
 	"github.com/ayan-maha/ParkingSystem/internal/httpapi"
 )
@@ -34,6 +35,7 @@ func main() {
 	grpcAddr := flag.String("grpc", ":50051", "internal gRPC listen address")
 	target := flag.String("target", "", "gRPC address the REST handlers call (default: this node)")
 	corsOrigin := flag.String("cors-origin", "", "allowed browser origin (empty disables CORS)")
+	snapshotPath := flag.String("snapshot", "", "protobuf text-format snapshot to restore")
 	flag.Parse()
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -44,8 +46,31 @@ func main() {
 	if err != nil {
 		log.Fatalf("listen %s: %v", *grpcAddr, err)
 	}
+	// Initialize the state machine from a snapshot or empty state.
+	exec, err := executor.NewFromSnapshotFile(*snapshotPath)
+	if err != nil {
+		log.Fatalf("initialize parking state: %v", err)
+	}
+
+	execCtx, stopExecutor := context.WithCancel(context.Background())
+	defer stopExecutor()
+
+	go exec.Run(execCtx)
+
+	parkingServer := grpcsvc.NewParking(*id, exec)
+
+	expirationCtx, stopExpiration := context.WithCancel(execCtx)
+	defer stopExpiration()
+
+	expirationDone := make(chan struct{})
+
+	go func() {
+		defer close(expirationDone)
+		parkingServer.RunExpiration(expirationCtx, time.Second)
+	}()
+
 	gs := grpc.NewServer()
-	parkingv1.RegisterParkingServiceServer(gs, grpcsvc.NewParking(*id))
+	parkingv1.RegisterParkingServiceServer(gs, parkingServer)
 	reflection.Register(gs) // lets you poke the server with grpcurl
 	go func() {
 		log.Printf("[%s] gRPC listening on %s", *id, *grpcAddr)
@@ -97,8 +122,27 @@ func main() {
 	log.Printf("[%s] shutting down", *id)
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+	stopExpiration()
+	<-expirationDone
+
 	_ = hs.Shutdown(shutdownCtx)
-	gs.GracefulStop()
+
+	grpcDone := make(chan struct{})
+
+	go func() {
+		gs.GracefulStop()
+		close(grpcDone)
+	}()
+
+	select {
+	case <-grpcDone:
+	case <-shutdownCtx.Done():
+		gs.Stop()
+		<-grpcDone
+	}
+
+	stopExecutor()
+	<-exec.Done()
 }
 
 // portOf turns ":50051" or "0.0.0.0:50051" into ":50051".

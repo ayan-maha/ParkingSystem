@@ -1,0 +1,29 @@
+applied: 0
+
+state {
+    spaces {
+        key: "P01"
+        value {
+            space_id: "P01"
+            type: SPACE_TYPE_REGULAR
+        }
+    }
+
+    spaces {
+        key: "P02"
+        value {
+            space_id: "P02"
+            type: SPACE_TYPE_REGULAR
+        }
+    }
+
+    spaces {
+        key: "P15"
+        value {
+            space_id: "P15"
+            type: SPACE_TYPE_ACCESSIBLE
+        }
+    }
+
+    last_reservation_number: 0
+}

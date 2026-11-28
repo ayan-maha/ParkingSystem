@@ -1,4 +1,4 @@
-# Part I build. Requires: Go >= 1.26, protoc (https://protobuf.dev/installation/).
+# Smart Parking Part II build. Requires: Go >= 1.26, protoc (https://protobuf.dev/installation/).
 MODULE := github.com/ayan-maha/ParkingSystem
 CORS ?=           # e.g. make run CORS='*'  (only for the API-tool containers on :8090-:8092)
 export PATH := $(shell go env GOPATH)/bin:$(PATH)
@@ -27,7 +27,7 @@ gen-proto:
 	protoc -I proto -I /usr/include \
 	  --go_out=. --go_opt=module=$(MODULE) \
 	  --go-grpc_out=. --go-grpc_opt=module=$(MODULE) \
-	proto/parking/v1/parking.proto
+	proto/parking/v1/parking.proto proto/parking/v1/sm.proto
 build: gen
 	go mod tidy
 	go vet ./...
