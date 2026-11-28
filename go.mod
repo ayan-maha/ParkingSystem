@@ -1,4 +1,4 @@
-module github.com/your-team/kvs
+module github.com/ayan-maha/ParkingSystem
 
 go 1.26.0
 

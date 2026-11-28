@@ -6,9 +6,9 @@ info:
     A replicated parking management service supporting regular
     and accessible parking spaces, with manual and automatic reservations.
 servers:
-  - url: /
+  - url: /v1
     description: The server that serves this page (use with /docs)
-  - url: http://localhost:8080
+  - url: http://localhost:8080/v1
     description: Node n1 (from Swagger Editor/UI containers; needs -cors-origin)
 tags:
   - name: Parking Spaces
@@ -19,7 +19,7 @@ tags:
     description: Read parking lot statistics
 
 paths:
-  /v1/spaces:
+  /spaces:
     get:
       tags:
         - Parking Spaces
@@ -106,7 +106,7 @@ paths:
                 $ref: '#/components/schemas/Problem'
 
 
-  /v1/spaces/groups:
+  /spaces/groups:
     post:
       tags:
         - Parking Spaces
@@ -154,7 +154,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Problem'
 
-  /v1/spaces/{spaceId}:
+  /spaces/{spaceId}:
     get:
       tags:
         - Parking Spaces
@@ -169,6 +169,7 @@ paths:
           description: Unique identifier of the parking space
           schema:
             type: string
+            pattern: '^P[0-9]+$'
           example: P15
       responses:
         '200':
@@ -223,6 +224,7 @@ paths:
           description: Unique identifier of the parking space
           schema:
             type: string
+            pattern: '^P[0-9]+$'
           example: P15
       requestBody:
         required: true
@@ -283,6 +285,7 @@ paths:
           description: Unique identifier of the parking space
           schema:
             type: string
+            pattern: '^P[0-9]+$'
           example: P15
       responses:
         '204':
@@ -315,7 +318,7 @@ paths:
                 $ref: '#/components/schemas/Problem'
     
   
-  /v1/reservations:
+  /reservations:
     post:
       tags:
         - Reservations
@@ -390,7 +393,7 @@ paths:
                 $ref: '#/components/schemas/Problem'
 
 
-  /v1/reservations/{reservationId}:
+  /reservations/{reservationId}:
     get:
       tags:
         - Reservations
@@ -479,7 +482,7 @@ paths:
                 $ref: '#/components/schemas/Problem'
 
 
-  /v1/parking/stats:
+  /parking/stats:
     get:
       tags:
         - Parking Statistics
@@ -532,6 +535,7 @@ components:
         spaceId:
           type: string
           minLength: 1
+          pattern: '^P[0-9]+$'
           example: P15
         type:
           type: string
@@ -561,6 +565,7 @@ components:
         spaceId:
           type: string
           minLength: 1
+          pattern: '^P[0-9]+$'
           example: P15
         licensePlate:
           type: string
@@ -594,6 +599,7 @@ components:
         spaceId:
           type: string
           minLength: 1
+          pattern: '^P[0-9]+$'
           example: P15
 
     CreateSpaceRequest:
@@ -605,6 +611,7 @@ components:
         spaceId:
           type: string
           minLength: 1
+          pattern: '^P[0-9]+$'
           example: P25
         type:
           type: string

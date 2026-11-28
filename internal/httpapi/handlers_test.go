@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	parkingv1 "github.com/your-team/kvs/gen/parking/v1"
-	"github.com/your-team/kvs/internal/grpcsvc"
-	"github.com/your-team/kvs/internal/httpapi"
+	parkingv1 "github.com/ayan-maha/ParkingSystem/gen/parking/v1"
+	"github.com/ayan-maha/ParkingSystem/internal/grpcsvc"
+	"github.com/ayan-maha/ParkingSystem/internal/httpapi"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/test/bufconn"
@@ -43,11 +43,15 @@ func TestParkingAPI(t *testing.T) {
 		{"empty stream", "GET", "/v1/spaces?type=ACCESSIBLE&status=RESERVED", "", 200, `[]`},
 		{"invalid filter", "GET", "/v1/spaces?type=INVALID", "", 400, ""},
 		{"invalid status", "GET", "/v1/spaces?status=INVALID", "", 400, ""},
-		{"missing space", "GET", "/v1/spaces/missing", "", 404, ""},
+		{"missing space", "GET", "/v1/spaces/P99999", "", 404, ""},
 		{"create", "POST", "/v1/spaces", `{"spaceId":"P25","type":"REGULAR"}`, 201, `"P25"`},
 		{"create conflict", "POST", "/v1/spaces", `{"spaceId":"P02","type":"REGULAR"}`, 409, ""},
 		{"create invalid enum", "POST", "/v1/spaces", `{"spaceId":"P25","type":"INVALID"}`, 400, ""},
 		{"create missing type", "POST", "/v1/spaces", `{"spaceId":"P25"}`, 400, ""},
+		{"invalid space path", "GET", "/v1/spaces/ABC", "", 400, ""},
+		{"invalid create id", "POST", "/v1/spaces", `{"spaceId":"ABC","type":"REGULAR"}`, 400, ""},
+		{"invalid group id", "POST", "/v1/spaces/groups", `{"spaces":[{"spaceId":"ABC","type":"REGULAR"}]}`, 400, ""},
+		{"invalid reservation space id", "POST", "/v1/reservations", `{"licensePlate":"123","hasAccessiblePermit":false,"spaceId":"ABC"}`, 400, ""},
 		{"create empty id", "POST", "/v1/spaces", `{"spaceId":"","type":"REGULAR"}`, 400, ""},
 		{"null body", "POST", "/v1/spaces", `null`, 400, ""},
 		{"missing body", "POST", "/v1/spaces", "", 400, ""},

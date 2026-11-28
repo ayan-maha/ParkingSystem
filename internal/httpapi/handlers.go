@@ -7,8 +7,8 @@ import (
 	"net/http"
 	"time"
 
-	parkingv1 "github.com/your-team/kvs/gen/parking/v1"
-	"github.com/your-team/kvs/gen/rest"
+	parkingv1 "github.com/ayan-maha/ParkingSystem/gen/parking/v1"
+	"github.com/ayan-maha/ParkingSystem/gen/rest"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -45,7 +45,12 @@ func NewHTTPHandler(
 		},
 	)
 
-	return validateRequests(rest.HandlerFromMux(strict, mux))
+	return validateRequests(rest.HandlerWithOptions(strict,
+		rest.StdHTTPServerOptions{
+			BaseURL:    "/v1",
+			BaseRouter: mux,
+		},
+	))
 }
 
 // Convert gRPC errors into HTTP status codes.
@@ -137,16 +142,35 @@ func (h *Handlers) ListSpaces(
 
 	spaces := make(rest.ListSpaces200JSONResponse, 0)
 
+	fin := false
+
 	for {
 		reply, err := result.Recv()
 		if err == io.EOF {
+			if !fin {
+				return nil, status.Error(
+					codes.Unavailable,
+					"parking spaces stream ended without fin",
+				)
+			}
 			break
 		}
 		if err != nil {
 			return nil, err
 		}
-		space := reply.GetSpace()
-		spaces = append(spaces, parkingSpaceFromProto(space))
+
+		if fin {
+			return nil, status.Error(
+				codes.Unavailable,
+				"received message after stream completion",
+			)
+		}
+
+		fin = reply.GetFin()
+
+		if space := reply.GetSpace(); space != nil {
+			spaces = append(spaces, parkingSpaceFromProto(space))
+		}
 	}
 
 	return spaces, nil

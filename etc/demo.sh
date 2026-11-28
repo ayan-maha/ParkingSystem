@@ -75,7 +75,7 @@ run_suite() {
 
     # GET ג€” missing space
     run_test "Get missing space" 404 "$base" \
-        GET "/v1/spaces/missing"
+        GET "/v1/spaces/P99999"
 
     # POST ג€” create regular space
     run_test "Create regular space" 201 "$base" \
@@ -158,7 +158,7 @@ run_suite() {
 
     # DELETE ג€” nonexistent space
     run_test "Delete missing space" 404 "$base" \
-        DELETE "/v1/spaces/missing"
+        DELETE "/v1/spaces/P99999"
 
     # POST ג€” manual reservation
     run_test "Manual reservation" 201 "$base" \
@@ -192,7 +192,7 @@ run_suite() {
     # POST ג€” missing space
     run_test "Reserve missing space" 404 "$base" \
         POST "/v1/reservations" \
-        '{"licensePlate":"2222222","hasAccessiblePermit":false,"spaceId":"missing"}'
+        '{"licensePlate":"2222222","hasAccessiblePermit":false,"spaceId":"P99999"}'
 
     # GET ג€” reservation
     run_test "Get reservation" 200 "$base" \

@@ -13,7 +13,7 @@
 syntax = "proto3";
 package kvs.v1;
 import "kvs/v1/kvs.proto"; // reused: Entry, KeyList, KeyRange, SortOrder
-option go_package = "github.com/your-team/kvs/gen/kvs/v1;kvsv1";
+option go_package = "github.com/ayan-maha/ParkingSystem/gen/kvs/v1;kvsv1";
 
 // ---- State ----------------------------------------------------------------
 message State {

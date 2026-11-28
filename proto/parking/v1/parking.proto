@@ -3,7 +3,7 @@ syntax = "proto3";
 
 package parking.v1;
 
-option go_package = "github.com/your-team/kvs/gen/parking/v1;parkingv1";
+option go_package = "github.com/ayan-maha/ParkingSystem/gen/parking/v1;parkingv1";
 
 service ParkingService {
   rpc ListSpaces(ListSpacesRequest) returns (stream ListSpacesResponse);
@@ -68,6 +68,7 @@ message ListSpacesRequest {
 
 message ListSpacesResponse {
   ParkingSpace space = 1;
+  bool fin = 2;
 }
 
 //

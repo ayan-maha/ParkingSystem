@@ -3,10 +3,10 @@ package httpapi
 import (
 	"net/http"
 
+	api "github.com/ayan-maha/ParkingSystem/internal/apidocs"
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/getkin/kin-openapi/openapi3filter"
 	"github.com/getkin/kin-openapi/routers/legacy"
-	api "github.com/your-team/kvs/internal/apidocs"
 )
 
 // Validate before decoding into Go structs: decoding alone cannot distinguish
@@ -17,7 +17,7 @@ func validateRequests(next http.Handler) http.Handler {
 		panic(err)
 	}
 	// Validation must work on both nodes regardless of their hostname or port.
-	doc.Servers = nil
+	doc.Servers = openapi3.Servers{&openapi3.Server{URL: "/v1"}}
 	router, err := legacy.NewRouter(doc)
 	if err != nil {
 		panic(err)

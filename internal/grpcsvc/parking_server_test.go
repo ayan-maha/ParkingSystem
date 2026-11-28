@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	parkingv1 "github.com/your-team/kvs/gen/parking/v1"
+	parkingv1 "github.com/ayan-maha/ParkingSystem/gen/parking/v1"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )

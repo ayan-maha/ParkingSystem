@@ -22,10 +22,10 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/reflection"
 
-	parkingv1 "github.com/your-team/kvs/gen/parking/v1"
-	api "github.com/your-team/kvs/internal/apidocs"
-	"github.com/your-team/kvs/internal/grpcsvc"
-	"github.com/your-team/kvs/internal/httpapi"
+	parkingv1 "github.com/ayan-maha/ParkingSystem/gen/parking/v1"
+	api "github.com/ayan-maha/ParkingSystem/internal/apidocs"
+	"github.com/ayan-maha/ParkingSystem/internal/grpcsvc"
+	"github.com/ayan-maha/ParkingSystem/internal/httpapi"
 )
 
 func main() {

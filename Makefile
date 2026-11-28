@@ -1,9 +1,9 @@
 # Part I build. Requires: Go >= 1.26, protoc (https://protobuf.dev/installation/).
-MODULE := github.com/your-team/kvs
+MODULE := github.com/ayan-maha/ParkingSystem
 CORS ?=           # e.g. make run CORS='*'  (only for the API-tool containers on :8090-:8092)
 export PATH := $(shell go env GOPATH)/bin:$(PATH)
 
-.PHONY: setup gen gen-rest gen-proto build run run2 demo check tools-up tools-down swagger-up swagger-down zip clean
+.PHONY: test test-race setup gen gen-rest gen-proto build run run2 demo check tools-up tools-down swagger-up swagger-down zip clean
 
 # One-time: record the code generators as Go tools (pinned in go.mod) and install them.
 setup:
@@ -33,6 +33,14 @@ build: gen
 	go vet ./...
 	go test ./...
 	go build -o bin/server ./cmd/server
+
+# Run all tests.
+test: gen
+	go test ./...
+
+# Run all tests with race detection.
+test-race: gen
+	go test -race ./...
 
 run: build
 	./bin/server -id n1 -http :8080 -grpc :50051 -cors-origin "$(CORS)"

@@ -116,7 +116,7 @@ gRPC is the internal communication interface. Go code calls named RPC methods th
 
 The `.proto` file declares the `ParkingService` methods and message structures. Generation produces `parking.pb.go` for Go message types and `parking_grpc.pb.go` for client stubs, server interfaces, stream interfaces, and registration code. The handwritten implementation is `parking_server.go`.
 
-The protobuf package is `parking.v1`. The `go_package` option points generated Go imports at `github.com/your-team/kvs/gen/parking/v1` with alias `parkingv1`; the module path still comes from the template.
+The protobuf package is `parking.v1`. The `go_package` option points generated Go imports at `github.com/ayan-maha/ParkingSystem/gen/parking/v1` with alias `parkingv1`; the module path still comes from the template.
 
 ### Understanding fields
 
@@ -390,7 +390,7 @@ Coordinates setup, generation, checks, and running. `setup` records/installs the
 
 ### go.mod and go.sum
 
-go.mod declares module `github.com/your-team/kvs`, Go 1.26.0, generator tools, and dependency versions. Main libraries include gRPC, protobuf, the oapi-codegen runtime, and kin-openapi. go.sum stores dependency checksums so fetched module content can be checked. Generated tools and application dependencies are managed together by Go modules.
+go.mod declares module `github.com/ayan-maha/ParkingSystem`, Go 1.26.0, generator tools, and dependency versions. Main libraries include gRPC, protobuf, the oapi-codegen runtime, and kin-openapi. go.sum stores dependency checksums so fetched module content can be checked. Generated tools and application dependencies are managed together by Go modules.
 
 ### etc/demo.sh
 

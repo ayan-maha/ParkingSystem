@@ -3,7 +3,7 @@ package grpcsvc
 import (
 	"context"
 
-	parkingv1 "github.com/your-team/kvs/gen/parking/v1"
+	parkingv1 "github.com/ayan-maha/ParkingSystem/gen/parking/v1"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -37,7 +37,7 @@ func (s *ParkingServer) GetSpace(
 	s.identifyServer(ctx)
 
 	// Simulate a nonexistent parking space.
-	if req.GetSpaceId() == "missing" {
+	if req.GetSpaceId() == "P99999" {
 		return nil, status.Error(
 			codes.NotFound,
 			"parking space not found",
@@ -110,7 +110,9 @@ func (s *ParkingServer) ListSpaces(
 		}
 	}
 
-	return nil
+	return stream.Send(&parkingv1.ListSpacesResponse{
+		Fin: true,
+	})
 }
 
 // validateSpaceCreation is shared by single and batch creation.
@@ -217,7 +219,7 @@ func (s *ParkingServer) DeleteSpace(
 ) (*parkingv1.DeleteSpaceResponse, error) {
 	s.identifyServer(ctx)
 
-	if req.GetSpaceId() == "missing" {
+	if req.GetSpaceId() == "P99999" {
 		return nil, status.Error(
 			codes.NotFound,
 			"parking space not found",
@@ -250,7 +252,7 @@ func (s *ParkingServer) CreateReservation(
 	}
 
 	// Simulate a nonexistent parking space.
-	if spaceID == "missing" {
+	if spaceID == "P99999" {
 		return nil, status.Error(
 			codes.NotFound,
 			"parking space not found",
