@@ -291,7 +291,7 @@ paths:
 
         An ACCESSIBLE space requires hasAccessiblePermit to be true.
         Each license plate may have only one active reservation.
-        A reservation expires after 30 minutes.
+        A reservation remains active until explicitly cancelled.
 
         This operation atomically checks eligibility and availability
         before reserving the space.
@@ -367,8 +367,8 @@ paths:
         All reservations succeed or none are created.
         Results preserve input order.
 
-        Each reservation has its own reservation ID and expires
-        after 30 minutes. Reservations can be cancelled individually.
+        Each reservation has its own reservation ID.
+        Reservations remain active until individually cancelled.
 
         No persistent group resource or group ID is created.
 
@@ -447,7 +447,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Problem'
         '404':
-          description: Reservation not found or expired
+          description: Reservation not found
           content:
             application/problem+json:
               schema:
@@ -470,8 +470,7 @@ paths:
         Cancels an active reservation using its reservation ID.
 
         The associated parking space becomes AVAILABLE again.
-        A reservation that does not exist or has already expired
-        cannot be canceled.
+        A reservation that does not exist cannot be canceled.
 
       parameters:
         - name: reservationId
@@ -491,7 +490,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Problem'
         '404':
-          description: Reservation not found or expired
+          description: Reservation not found
           content:
             application/problem+json:
               schema:
@@ -580,8 +579,6 @@ components:
         - spaceId
         - licensePlate
         - hasAccessiblePermit
-        - createdAt
-        - expiresAt
       properties:
         reservationId:
           type: string
@@ -598,14 +595,6 @@ components:
         hasAccessiblePermit:
           type: boolean
           example: true
-        createdAt:
-          type: string
-          format: date-time
-          example: "2026-11-14T10:00:00Z"
-        expiresAt:
-          type: string
-          format: date-time
-          example: "2026-11-14T10:30:00Z"
 
     CreateReservationRequest:
       type: object

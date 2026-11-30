@@ -17,7 +17,7 @@ request handling.
 - Manual and automatic parking space allocation.
 - Individual and atomic group reservations.
 - One active reservation per vehicle and parking space.
-- Automatic reservation expiration after 30 minutes.
+- Reservations remain active until explicitly cancelled.
 - Deterministic reservation identifiers.
 - Parking statistics derived from the current state.
 - Snapshot restoration from protobuf text-format files.
@@ -191,8 +191,7 @@ identifier as a deterministic tie-break.
 A reserved space cannot be deleted or changed to a
 different type.
 
-Reservations expire after 30 minutes and may also be
-cancelled explicitly.
+Reservations remain active until explicitly cancelled.
 
 A vehicle and a parking space may each have at most
 one active reservation.
@@ -233,7 +232,7 @@ Reservations reference their associated parking spaces.
 Space availability and parking statistics are derived
 rather than maintained as redundant stored values.
 
-The state machine supports eight command variants:
+The state machine supports seven command variants:
 
 - ListSpaces
 - GetSpace
@@ -242,7 +241,6 @@ The state machine supports eight command variants:
 - GetReservation
 - CancelReservation
 - GetParkingStats
-- ExpireReservations
 
 Execute receives a State and a Command and returns
 a Result. Application failures are represented using
@@ -254,18 +252,13 @@ The state machine does not read the system clock,
 perform file or network I/O, launch goroutines or
 generate random identifiers.
 
-Timestamps are supplied in commands by the service
-layer. Reservation identifiers are generated from a
+Reservation identifiers are generated from a
 counter stored in State.
 
 Map-derived results and allocation candidates are
 ordered deterministically.
 
-Expiration is performed using an explicit cutoff
-timestamp supplied in an expiration command.
-
-The service submits expiration commands before
-requests and periodically while the server is running.
+Reservation commands and stored state have no dependency on wall-clock values.
 
 ## Snapshots
 
@@ -292,7 +285,7 @@ Example snapshot:
     }
 
 Snapshot validation rejects inconsistent data,
-invalid timestamps, duplicate reservations, invalid
+duplicate reservations, invalid
 identifiers and invalid reservation counters.
 
 Snapshot restoration preserves the reservation
@@ -343,7 +336,6 @@ The test suite covers:
 - Space creation, retrieval, filtering and editing.
 - Individual and group reservation operations.
 - Atomic rollback and reservation counter preservation.
-- Timestamp validation and expiration boundaries.
 - Deterministic allocation and replay.
 - Snapshot serialization and restoration.
 - Executor cancellation and shutdown.
@@ -352,7 +344,7 @@ The test suite covers:
 - REST validation and error translation.
 - End-to-end reservation lifecycles.
 - Concurrent REST operations.
-- Automatic expiration without incoming requests.
+- Reservation persistence until explicit cancellation.
 - Two-server forwarding and shared-state visibility.
 - Snapshot CLI startup and invalid snapshot rejection.
 
@@ -384,6 +376,4 @@ Atomic group execution uses a working state copy,
 favoring correctness and simplicity over memory
 efficiency for very large parking lots.
 
-Request timestamps are sampled before queue submission,
-so heavy queuing may introduce timing differences
-between submission and actual execution.
+Reservations require explicit cancellation to release their spaces.

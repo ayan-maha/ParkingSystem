@@ -64,7 +64,6 @@ func TestSnapshotFileRoundTrip(t *testing.T) {
 
 	commands := []string{
 		`create_reservations {
-			creation_time { seconds: 1800000100 }
 
 			reservations {
 				license_plate: "1111111"
@@ -76,9 +75,7 @@ func TestSnapshotFileRoundTrip(t *testing.T) {
 		}`,
 		`get_parking_stats {}`,
 		`list_spaces {}`,
-		`expire_reservations {
-			cutoff_time { seconds: 1800001900 }
-		}`,
+		`cancel_reservation { reservation_id: "R0002" }`,
 	}
 
 	for i, text := range commands {

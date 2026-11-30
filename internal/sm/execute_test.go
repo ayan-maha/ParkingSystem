@@ -98,9 +98,6 @@ func TestExecuteCommands(t *testing.T) {
 		{
 			"create reservation",
 			`create_reservations {
-				creation_time {
-					seconds: 1800000100
-				}
 				reservations {
 					license_plate: "1111111"
 					space_id: "P01"
@@ -111,12 +108,6 @@ func TestExecuteCommands(t *testing.T) {
 					reservation_id: "R0002"
 					space_id: "P01"
 					license_plate: "1111111"
-					creation_time {
-						seconds: 1800000100
-					}
-					expiration_time {
-						seconds: 1800001900
-					}
 				}
 			}`,
 			false,
@@ -131,12 +122,6 @@ func TestExecuteCommands(t *testing.T) {
 					reservation_id: "R0001"
 					space_id: "P02"
 					license_plate: "1234567"
-					creation_time {
-						seconds: 1800000000
-					}
-					expiration_time {
-						seconds: 1800001800
-					}
 				}
 			}`,
 			true,
@@ -164,18 +149,6 @@ func TestExecuteCommands(t *testing.T) {
 			true,
 		},
 		{
-			"expire reservation",
-			`expire_reservations {
-				cutoff_time {
-					seconds: 1800001800
-				}
-			}`,
-			`expire_reservations {
-				reservation_ids: "R0001"
-			}`,
-			false,
-		},
-		{
 			"missing space",
 			`get_space {
 				space_id: "P99"
@@ -194,9 +167,6 @@ func TestExecuteCommands(t *testing.T) {
 		{
 			"failed group reservation",
 			`create_reservations {
-				creation_time {
-					seconds: 1800000100
-				}
 				reservations {
 					license_plate: "1111111"
 					space_id: "P01"

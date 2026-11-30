@@ -7,61 +7,6 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-func TestReservationTimestampValidation(t *testing.T) {
-
-	tests := []struct {
-		name      string
-		timestamp string
-	}{
-		{
-			"missing creation time",
-			"",
-		},
-		{
-			"invalid nanoseconds",
-			`creation_time {
-				seconds: 1800000000
-				nanos: 1000000000
-			}`,
-		},
-		{
-			"expiration timestamp overflow",
-			`creation_time {
-				seconds: 253402300799
-			}`,
-		},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-
-			state := spaceFixture(t)
-			before := proto.Clone(state)
-
-			cmd := parseCommand(t, `
-				create_reservations {
-					reservations {
-						license_plate: "1111111"
-						space_id: "P01"
-					}
-					`+tc.timestamp+`
-				}
-			`)
-
-			result := Execute(state, cmd)
-
-			if result.GetCode() !=
-				parkingv1.ResultCode_RESULT_CODE_INVALID_ARGUMENT {
-				t.Fatalf("unexpected result: %v", result)
-			}
-
-			if !proto.Equal(before, state) {
-				t.Fatal("invalid timestamp modified state")
-			}
-		})
-	}
-}
-
 func TestReservationCounterOverflow(t *testing.T) {
 
 	state := spaceFixture(t)
@@ -73,7 +18,6 @@ func TestReservationCounterOverflow(t *testing.T) {
 
 	cmd := parseCommand(t, `
 		create_reservations {
-			creation_time { seconds: 1800000100 }
 
 			reservations {
 				license_plate: "1111111"
@@ -110,7 +54,6 @@ func TestReservationResultIndependence(t *testing.T) {
 
 	cmd := parseCommand(t, `
 		create_reservations {
-			creation_time { seconds: 1800000100 }
 
 			reservations {
 				license_plate: "1111111"
@@ -133,11 +76,9 @@ func TestReservationResultIndependence(t *testing.T) {
 
 	// Modify the returned result.
 	reservation.LicensePlate = "CHANGED"
-	reservation.CreationTime.Seconds = 0
-	reservation.ExpirationTime.Seconds = 0
 
 	// Modify the original command as well.
-	cmd.GetCreateReservations().CreationTime.Seconds = 0
+	cmd.GetCreateReservations().Reservations[0].LicensePlate = "CHANGED"
 
 	if !proto.Equal(before, state) {
 		t.Fatal("command or result shares mutable state")
@@ -155,8 +96,7 @@ func TestReservationResultIndependence(t *testing.T) {
 		t.Fatal(read)
 	}
 
-	read.GetGetReservation().Reservation.
-		ExpirationTime.Seconds = 0
+	read.GetGetReservation().Reservation.LicensePlate = "CHANGED AGAIN"
 
 	if !proto.Equal(before, state) {
 		t.Fatal("read result shares mutable state")
@@ -180,7 +120,6 @@ func TestAutomaticAllocationNumericOrder(t *testing.T) {
 
 	cmd := parseCommand(t, `
 		create_reservations {
-			creation_time { seconds: 1800000100 }
 
 			reservations {
 				license_plate: "1111111"
@@ -221,5 +160,61 @@ func TestAutomaticAllocationNumericOrder(t *testing.T) {
 				id,
 			)
 		}
+	}
+}
+
+// Reservations persist until explicitly cancelled.
+func TestReservationRemainsActiveUntilCancellation(t *testing.T) {
+	state := spaceFixture(t)
+	before := proto.Clone(state)
+
+	for i := 0; i < 100; i++ {
+		result := Execute(state, parseCommand(t, `
+            get_reservation {
+                reservation_id: "R0001"
+            }
+        `))
+
+		if result.GetCode() !=
+			parkingv1.ResultCode_RESULT_CODE_OK {
+			t.Fatal(result)
+		}
+
+		result = Execute(state, parseCommand(t, `
+            get_parking_stats {}
+        `))
+
+		if result.GetGetParkingStats().GetStats().
+			GetReservedSpaces() != 1 {
+			t.Fatal(result)
+		}
+	}
+
+	if !proto.Equal(before, state) {
+		t.Fatal("read commands modified active reservation")
+	}
+
+	restored, _ := Restore(TakeSnapshot(state, 200))
+
+	result := Execute(restored, parseCommand(t, `
+        cancel_reservation {
+            reservation_id: "R0001"
+        }
+    `))
+
+	if result.GetCode() !=
+		parkingv1.ResultCode_RESULT_CODE_OK {
+		t.Fatal(result)
+	}
+
+	expected := proto.Clone(state).(*parkingv1.State)
+	delete(expected.Reservations, "R0001")
+
+	if !proto.Equal(expected, restored) {
+		t.Fatal("cancellation modified unexpected state")
+	}
+
+	if !proto.Equal(before, state) {
+		t.Fatal("restored state aliases original")
 	}
 }

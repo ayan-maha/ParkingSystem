@@ -2,11 +2,9 @@ package sm
 
 import (
 	"testing"
-	"time"
 
 	parkingv1 "github.com/ayan-maha/ParkingSystem/gen/parking/v1"
 	"google.golang.org/protobuf/proto"
-	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 func TestNewState(t *testing.T) {
@@ -51,19 +49,11 @@ func TestSnapshotRoundTrip(t *testing.T) {
 		Type:    parkingv1.SpaceType_SPACE_TYPE_REGULAR,
 	}
 
-	created := time.Date(
-		2026, 11, 28, 10, 0, 0, 0, time.UTC,
-	)
-
 	state.Reservations["R0001"] =
 		&parkingv1.StoredReservation{
 			ReservationId: "R0001",
 			SpaceId:       "P01",
 			LicensePlate:  "1234567",
-			CreationTime:  timestamppb.New(created),
-			ExpirationTime: timestamppb.New(
-				created.Add(30 * time.Minute),
-			),
 		}
 
 	state.LastReservationNumber = 1

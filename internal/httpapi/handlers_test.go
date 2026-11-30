@@ -18,7 +18,6 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/test/bufconn"
-	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 // Exercise the generated REST layer, validation, and real gRPC streams together.
@@ -76,14 +75,10 @@ func parkingFixture() *parkingv1.State {
 		Type:    accessible,
 	}
 
-	now := time.Now().UTC()
-
 	state.Reservations["R0001"] = &parkingv1.StoredReservation{
-		ReservationId:  "R0001",
-		SpaceId:        "P02",
-		LicensePlate:   "9999999",
-		CreationTime:   timestamppb.New(now),
-		ExpirationTime: timestamppb.New(now.Add(30 * time.Minute)),
+		ReservationId: "R0001",
+		SpaceId:       "P02",
+		LicensePlate:  "9999999",
 	}
 
 	state.LastReservationNumber = 1
@@ -195,8 +190,6 @@ func TestParkingAPI(t *testing.T) {
 				SpaceId             string
 				LicensePlate        string
 				HasAccessiblePermit bool
-				CreatedAt           time.Time
-				ExpiresAt           time.Time
 			}
 		}
 
@@ -226,12 +219,32 @@ func TestParkingAPI(t *testing.T) {
 			t.Fatal("expected distinct reservation IDs")
 		}
 
-		for _, r := range result.Reservations {
-			if r.CreatedAt.IsZero() ||
-				r.ExpiresAt.Sub(r.CreatedAt) != 30*time.Minute {
-				t.Fatalf("invalid reservation timestamps: %v", r)
+		// Verify the public reservation representation.
+		var raw struct {
+			Reservations []map[string]json.RawMessage
+		}
+
+		if err := json.Unmarshal(w.Body.Bytes(), &raw); err != nil {
+			t.Fatal(err)
+		}
+
+		for _, r := range raw.Reservations {
+			if len(r) != 4 {
+				t.Fatalf("unexpected reservation fields: %v", r)
+			}
+
+			for _, field := range []string{
+				"reservationId",
+				"spaceId",
+				"licensePlate",
+				"hasAccessiblePermit",
+			} {
+				if _, exists := r[field]; !exists {
+					t.Fatalf("missing reservation field: %s", field)
+				}
 			}
 		}
+
 	})
 
 	t.Run("old batch route removed", func(t *testing.T) {

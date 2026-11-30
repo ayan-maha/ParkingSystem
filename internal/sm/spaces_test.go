@@ -42,12 +42,6 @@ func spaceFixture(t *testing.T) *parkingv1.State {
 				reservation_id: "R0001"
 				space_id: "P02"
 				license_plate: "1234567"
-				creation_time: {
-					seconds: 1800000000
-				}
-				expiration_time: {
-					seconds: 1800001800
-				}
 			}
 		}
 		last_reservation_number: 1

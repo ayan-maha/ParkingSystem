@@ -20,9 +20,8 @@ var ErrStopped = errors.New("executor stopped")
 // TODO 1 — Request and buffered reply channel.
 
 type request struct {
-	cmd    *parkingv1.Command
-	before *parkingv1.Command
-	reply  chan *parkingv1.Result
+	cmd   *parkingv1.Command
+	reply chan *parkingv1.Result
 }
 
 func newRequest(cmd *parkingv1.Command) request {
@@ -64,23 +63,6 @@ func (e *Executor) Submit(
 ) (*parkingv1.Result, error) {
 
 	r := newRequest(cmd)
-
-	if err := e.enqueue(ctx, r); err != nil {
-		return nil, err
-	}
-
-	return e.await(ctx, r)
-}
-
-// SubmitWithExpiration executes an expiration command immediately
-// before the requested operation, without queue interleaving.
-func (e *Executor) SubmitWithExpiration(
-	ctx context.Context,
-	expiration *parkingv1.Command,
-	cmd *parkingv1.Command,
-) (*parkingv1.Result, error) {
-	r := newRequest(cmd)
-	r.before = expiration
 
 	if err := e.enqueue(ctx, r); err != nil {
 		return nil, err
@@ -183,16 +165,6 @@ func (e *Executor) next(
 
 // TODO 5c — Execute and return the result.
 func (e *Executor) execute(r request) {
-
-	if r.before != nil {
-		result := sm.Execute(e.state, r.before)
-		e.applied++
-
-		if result.GetCode() != parkingv1.ResultCode_RESULT_CODE_OK {
-			r.reply <- result
-			return
-		}
-	}
 
 	result := sm.Execute(e.state, r.cmd)
 	e.applied++

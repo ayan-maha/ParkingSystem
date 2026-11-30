@@ -99,38 +99,30 @@ echo "== Testing snapshot CLI startup =="
 python3 - "$TMPDIR_CHECK/snapshot.textproto" <<'PY'
 from pathlib import Path
 import sys
-import time
-
-now = int(time.time())
-created = now - 3600
-expired = created + 1800
-
-snapshot = f'''
+snapshot = """
 applied: 12
 
-state {{
-    spaces {{
+state {
+    spaces {
         key: "P01"
-        value {{
+        value {
             space_id: "P01"
             type: SPACE_TYPE_REGULAR
-        }}
-    }}
+        }
+    }
 
-    reservations {{
+    reservations {
         key: "R0005"
-        value {{
+        value {
             reservation_id: "R0005"
             space_id: "P01"
             license_plate: "1234567"
-            creation_time {{ seconds: {created} }}
-            expiration_time {{ seconds: {expired} }}
-        }}
-    }}
+        }
+    }
 
     last_reservation_number: 5
-}}
-'''
+}
+"""
 
 Path(sys.argv[1]).write_text(snapshot)
 PY
@@ -153,9 +145,10 @@ import sys
 space = json.loads(sys.argv[1])
 
 assert space["spaceId"] == "P01", space
-assert space["status"] == "AVAILABLE", space
+assert space["status"] == "RESERVED", space
+assert space["reservationId"] == "R0005", space
 
-print("PASS: Snapshot restored and expired space released.")
+print("PASS: Snapshot restored with active reservation.")
 PY
 
 status=$(curl -sS --max-time 5 \
@@ -163,9 +156,38 @@ status=$(curl -sS --max-time 5 \
     -w '%{http_code}' \
     http://localhost:18080/v1/reservations/R0005)
 
+[[ "$status" == 200 ]]
+
+echo "PASS: Restored reservation remains active."
+
+status=$(curl -sS --max-time 5 -X DELETE \
+    -o /dev/null -w '%{http_code}' \
+    http://localhost:18080/v1/reservations/R0005)
+
+[[ "$status" == 204 ]]
+
+echo "PASS: Restored reservation cancelled."
+
+status=$(curl -sS --max-time 5 \
+    -o /dev/null -w '%{http_code}' \
+    http://localhost:18080/v1/reservations/R0005)
+
 [[ "$status" == 404 ]]
 
-echo "PASS: Expired reservation no longer exists."
+echo "PASS: Cancelled reservation no longer exists."
+
+response=$(curl -fsS --max-time 5 \
+    http://localhost:18080/v1/spaces/P01)
+
+python3 - "$response" <<'PYTHON'
+import json
+import sys
+
+space = json.loads(sys.argv[1])
+assert space["status"] == "AVAILABLE", space
+
+print("PASS: Explicit cancellation released restored space.")
+PYTHON
 
 response=$(curl -fsS --max-time 5 \
     -X POST \

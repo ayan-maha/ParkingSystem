@@ -59,16 +59,6 @@ func main() {
 
 	parkingServer := grpcsvc.NewParking(*id, exec)
 
-	expirationCtx, stopExpiration := context.WithCancel(execCtx)
-	defer stopExpiration()
-
-	expirationDone := make(chan struct{})
-
-	go func() {
-		defer close(expirationDone)
-		parkingServer.RunExpiration(expirationCtx, time.Second)
-	}()
-
 	gs := grpc.NewServer()
 	parkingv1.RegisterParkingServiceServer(gs, parkingServer)
 	reflection.Register(gs) // lets you poke the server with grpcurl
@@ -122,8 +112,6 @@ func main() {
 	log.Printf("[%s] shutting down", *id)
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	stopExpiration()
-	<-expirationDone
 
 	_ = hs.Shutdown(shutdownCtx)
 

@@ -8,7 +8,6 @@ syntax = "proto3";
 package parking.v1;
 
 import "parking/v1/parking.proto";
-import "google/protobuf/timestamp.proto";
 
 option go_package = "github.com/ayan-maha/ParkingSystem/gen/parking/v1;parkingv1";
 
@@ -30,8 +29,6 @@ message StoredReservation {
   string space_id = 2;
   string license_plate = 3;
   bool has_accessible_permit = 4;
-  google.protobuf.Timestamp creation_time = 5;
-  google.protobuf.Timestamp expiration_time = 6;
 }
 
 // Complete application state.
@@ -69,7 +66,6 @@ message Command {
     GetReservationCommand get_reservation = 5;
     CancelReservationCommand cancel_reservation = 6;
     GetParkingStatsCommand get_parking_stats = 7;
-    ExpireReservationsCommand expire_reservations = 8;
   }
 }
 
@@ -105,10 +101,6 @@ message ReservationCommandInput {
 // Create one or more reservations atomically.
 message CreateReservationsCommand {
   repeated ReservationCommandInput reservations = 1;
-
-  // Supplied externally, never obtained from the clock
-  // inside deterministic command execution.
-  google.protobuf.Timestamp creation_time = 2;
 }
 
 // Read an active reservation.
@@ -123,13 +115,6 @@ message CancelReservationCommand {
 
 // Read statistics derived from the current state.
 message GetParkingStatsCommand {
-}
-
-// Internal command that removes expired reservations.
-message ExpireReservationsCommand {
-  // Remove reservations whose expiration time is
-  // less than or equal to this supplied timestamp.
-  google.protobuf.Timestamp cutoff_time = 1;
 }
 
 // ==================================================
@@ -182,11 +167,6 @@ message GetParkingStatsResult {
   ParkingStats stats = 1;
 }
 
-// Expired reservation identifiers in deterministic order.
-message ExpireReservationsResult {
-  repeated string reservation_ids = 1;
-}
-
 // Application-level result.
 // Errors are represented as data rather than Go errors.
 message Result {
@@ -201,6 +181,5 @@ message Result {
     GetReservationResult get_reservation = 7;
     CancelReservationResult cancel_reservation = 8;
     GetParkingStatsResult get_parking_stats = 9;
-    ExpireReservationsResult expire_reservations = 10;
   }
 }

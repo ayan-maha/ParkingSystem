@@ -3,7 +3,6 @@ package grpcsvc
 import (
 	"context"
 	"errors"
-	"time"
 
 	parkingv1 "github.com/ayan-maha/ParkingSystem/gen/parking/v1"
 	"github.com/ayan-maha/ParkingSystem/internal/executor"
@@ -63,11 +62,9 @@ func executorError(err error) error {
 }
 
 // submit sends a command through the executor.
-// Time is obtained outside the deterministic state machine.
 func (s *ParkingServer) submit(
 	ctx context.Context,
 	cmd *parkingv1.Command,
-	now time.Time,
 ) (*parkingv1.Result, error) {
 
 	if s.exec == nil {
@@ -77,9 +74,8 @@ func (s *ParkingServer) submit(
 		)
 	}
 
-	result, err := s.exec.SubmitWithExpiration(
+	result, err := s.exec.Submit(
 		ctx,
-		expireReservationsCommand(now),
 		cmd,
 	)
 
@@ -106,7 +102,6 @@ func (s *ParkingServer) ListSpaces(
 	result, err := s.submit(
 		ctx,
 		listSpacesCommand(req),
-		time.Now().UTC(),
 	)
 
 	if err != nil {
@@ -149,7 +144,6 @@ func (s *ParkingServer) GetSpace(
 	result, err := s.submit(
 		ctx,
 		getSpaceCommand(req),
-		time.Now().UTC(),
 	)
 
 	if err != nil {
@@ -181,7 +175,6 @@ func (s *ParkingServer) EditSpace(
 	result, err := s.submit(
 		ctx,
 		editSpaceCommand(req),
-		time.Now().UTC(),
 	)
 
 	if err != nil {
@@ -211,12 +204,9 @@ func (s *ParkingServer) CreateReservations(
 
 	s.identifyServer(ctx)
 
-	now := time.Now().UTC()
-
 	result, err := s.submit(
 		ctx,
-		createReservationsCommand(req, now),
-		now,
+		createReservationsCommand(req),
 	)
 
 	if err != nil {
@@ -248,7 +238,6 @@ func (s *ParkingServer) GetReservation(
 	result, err := s.submit(
 		ctx,
 		getReservationCommand(req),
-		time.Now().UTC(),
 	)
 
 	if err != nil {
@@ -280,7 +269,6 @@ func (s *ParkingServer) CancelReservation(
 	result, err := s.submit(
 		ctx,
 		cancelReservationCommand(req),
-		time.Now().UTC(),
 	)
 
 	if err != nil {
@@ -308,7 +296,6 @@ func (s *ParkingServer) GetParkingStats(
 	result, err := s.submit(
 		ctx,
 		getParkingStatsCommand(req),
-		time.Now().UTC(),
 	)
 
 	if err != nil {

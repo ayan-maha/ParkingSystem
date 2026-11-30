@@ -2,8 +2,6 @@ package sm
 
 import (
 	parkingv1 "github.com/ayan-maha/ParkingSystem/gen/parking/v1"
-	"google.golang.org/protobuf/proto"
-	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 // reservationForSpace finds the active reservation
@@ -78,17 +76,6 @@ func spaceView(
 	return result
 }
 
-func cloneTimestamp(
-	ts *timestamppb.Timestamp,
-) *timestamppb.Timestamp {
-
-	if ts == nil {
-		return nil
-	}
-
-	return proto.Clone(ts).(*timestamppb.Timestamp)
-}
-
 // reservationView creates an independent public
 // representation of an internal reservation.
 func reservationView(
@@ -104,11 +91,5 @@ func reservationView(
 		SpaceId:             stored.GetSpaceId(),
 		LicensePlate:        stored.GetLicensePlate(),
 		HasAccessiblePermit: stored.GetHasAccessiblePermit(),
-		CreationTime: cloneTimestamp(
-			stored.GetCreationTime(),
-		),
-		ExpirationTime: cloneTimestamp(
-			stored.GetExpirationTime(),
-		),
 	}
 }

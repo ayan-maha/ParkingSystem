@@ -98,21 +98,6 @@ func TestValidateSnapshot(t *testing.T) {
 			},
 			false,
 		},
-		{
-			"invalid expiration timestamp",
-			func(s *parkingv1.Snapshot) {
-				s.State.Reservations["R0001"].ExpirationTime = nil
-			},
-			false,
-		},
-		{
-			"incorrect reservation duration",
-			func(s *parkingv1.Snapshot) {
-				s.State.Reservations["R0001"].
-					ExpirationTime.Seconds++
-			},
-			false,
-		},
 	}
 
 	for _, tc := range tests {

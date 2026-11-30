@@ -2,14 +2,10 @@ package sm
 
 import (
 	"fmt"
-	"time"
 
 	parkingv1 "github.com/ayan-maha/ParkingSystem/gen/parking/v1"
 	"google.golang.org/protobuf/proto"
-	"google.golang.org/protobuf/types/known/timestamppb"
 )
-
-const reservationDuration = 30 * time.Minute
 
 // executeCreateReservations creates one or more reservations
 // as a single atomic operation.
@@ -20,18 +16,6 @@ func executeCreateReservations(
 
 	if cmd == nil || len(cmd.GetReservations()) == 0 {
 		return invalid("at least one reservation is required")
-	}
-
-	if !validTimestamp(cmd.GetCreationTime()) {
-		return invalid("invalid reservation creation timestamp")
-	}
-
-	expiration := timestamppb.New(
-		cmd.GetCreationTime().AsTime().Add(reservationDuration),
-	)
-
-	if !validTimestamp(expiration) {
-		return invalid("invalid reservation expiration timestamp")
 	}
 
 	// Validate the complete input before allocating spaces.
@@ -164,10 +148,6 @@ func executeCreateReservations(
 			SpaceId:             spaceID,
 			LicensePlate:        plate,
 			HasAccessiblePermit: input.GetHasAccessiblePermit(),
-			CreationTime: cloneTimestamp(
-				cmd.GetCreationTime(),
-			),
-			ExpirationTime: cloneTimestamp(expiration),
 		}
 
 		working.Reservations[reservationID] = reservation

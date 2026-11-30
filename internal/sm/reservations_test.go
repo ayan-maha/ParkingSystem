@@ -2,7 +2,6 @@ package sm
 
 import (
 	"testing"
-	"time"
 
 	parkingv1 "github.com/ayan-maha/ParkingSystem/gen/parking/v1"
 	"google.golang.org/protobuf/encoding/prototext"
@@ -232,9 +231,6 @@ func TestCreateReservationCommands(t *testing.T) {
 
 			err := prototext.Unmarshal(
 				[]byte(tc.input+`
-					creation_time {
-						seconds: 1800000100
-					}
 				`),
 				cmd,
 			)
@@ -306,22 +302,6 @@ func TestCreateReservationCommands(t *testing.T) {
 				}
 
 				ids[id] = true
-
-				if !proto.Equal(
-					reservation.GetCreationTime(),
-					cmd.GetCreationTime(),
-				) {
-					t.Fatal("incorrect creation timestamp")
-				}
-
-				duration :=
-					reservation.GetExpirationTime().AsTime().Sub(
-						reservation.GetCreationTime().AsTime(),
-					)
-
-				if duration != 30*time.Minute {
-					t.Fatal("incorrect reservation duration")
-				}
 
 				stored := state.Reservations[id]
 

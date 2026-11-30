@@ -1,3 +1,7 @@
+> **Historical Part I documentation.**
+> This document describes an earlier version of the system.
+> For the current implementation, refer to README.md and Smart_Parking_Part_I_II_Report.pdf.
+
 # Smart Parking System
 ## Part I - Design and Code Guide
 

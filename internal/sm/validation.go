@@ -4,7 +4,6 @@ import (
 	"strings"
 
 	parkingv1 "github.com/ayan-maha/ParkingSystem/gen/parking/v1"
-	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 // validNumericID validates a prefix followed by ASCII digits.
@@ -42,10 +41,6 @@ func validSpaceStatus(s parkingv1.SpaceStatus) bool {
 
 func validLicensePlate(plate string) bool {
 	return strings.TrimSpace(plate) != ""
-}
-
-func validTimestamp(ts *timestamppb.Timestamp) bool {
-	return ts != nil && ts.CheckValid() == nil
 }
 
 // failed returns a deterministic application-level failure.

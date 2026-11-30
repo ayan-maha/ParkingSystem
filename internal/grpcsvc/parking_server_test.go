@@ -16,7 +16,6 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/test/bufconn"
-	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 const (
@@ -192,14 +191,6 @@ func TestParkingLifecycle(t *testing.T) {
 	if r.GetReservationId() != "R0001" ||
 		r.GetSpaceId() != "P01" {
 		t.Fatal("incorrect reservation")
-	}
-
-	duration := r.GetExpirationTime().AsTime().Sub(
-		r.GetCreationTime().AsTime(),
-	)
-
-	if duration != 30*time.Minute {
-		t.Fatal("incorrect reservation duration")
 	}
 
 	space, err := client.GetSpace(
@@ -671,8 +662,7 @@ func TestListSpacesStream(t *testing.T) {
 	requireCode(t, err, codes.InvalidArgument)
 }
 
-func TestExpiredReservation(t *testing.T) {
-
+func TestExistingReservationUntilCancellation(t *testing.T) {
 	state := sm.NewState()
 
 	state.Spaces["P01"] = &parkingv1.StoredSpace{
@@ -680,29 +670,53 @@ func TestExpiredReservation(t *testing.T) {
 		Type:    regular,
 	}
 
-	// Construct a reservation that expired 30 minutes ago.
-	// No actual waiting is necessary.
-	now := time.Now().UTC()
-
-	state.Reservations["R0001"] =
-		&parkingv1.StoredReservation{
-			ReservationId: "R0001",
-			SpaceId:       "P01",
-			LicensePlate:  "1111111",
-			CreationTime: timestamppb.New(
-				now.Add(-time.Hour),
-			),
-			ExpirationTime: timestamppb.New(
-				now.Add(-30 * time.Minute),
-			),
-		}
+	state.Reservations["R0001"] = &parkingv1.StoredReservation{
+		ReservationId: "R0001",
+		SpaceId:       "P01",
+		LicensePlate:  "1111111",
+	}
 
 	state.LastReservationNumber = 1
 
 	client := newTestClient(t, state)
 	ctx := testContext(t)
 
-	_, err := client.GetReservation(
+	for i := 0; i < 10; i++ {
+		result, err := client.GetReservation(
+			ctx,
+			&parkingv1.GetReservationRequest{
+				ReservationId: "R0001",
+			},
+		)
+
+		requireCode(t, err, codes.OK)
+
+		if result.GetReservation().GetLicensePlate() != "1111111" {
+			t.Fatal("existing reservation changed")
+		}
+
+		space, err := client.GetSpace(
+			ctx,
+			&parkingv1.GetSpaceRequest{SpaceId: "P01"},
+		)
+
+		requireCode(t, err, codes.OK)
+
+		if space.GetSpace().GetStatus() != reserved {
+			t.Fatal("reservation was released without cancellation")
+		}
+	}
+
+	_, err := client.CancelReservation(
+		ctx,
+		&parkingv1.CancelReservationRequest{
+			ReservationId: "R0001",
+		},
+	)
+
+	requireCode(t, err, codes.OK)
+
+	_, err = client.GetReservation(
 		ctx,
 		&parkingv1.GetReservationRequest{
 			ReservationId: "R0001",
@@ -719,7 +733,7 @@ func TestExpiredReservation(t *testing.T) {
 	requireCode(t, err, codes.OK)
 
 	if space.GetSpace().GetStatus() != available {
-		t.Fatal("expired reservation did not release space")
+		t.Fatal("cancellation did not release space")
 	}
 
 	result := reserve(
@@ -728,6 +742,6 @@ func TestExpiredReservation(t *testing.T) {
 	)
 
 	if result[0].GetReservationId() != "R0002" {
-		t.Fatal("incorrect ID after expiration")
+		t.Fatal("incorrect ID after cancellation")
 	}
 }

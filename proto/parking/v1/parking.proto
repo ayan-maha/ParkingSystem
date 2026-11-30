@@ -2,7 +2,6 @@ syntax = "proto3";
 
 package parking.v1;
 
-import "google/protobuf/timestamp.proto";
 
 option go_package = "github.com/ayan-maha/ParkingSystem/gen/parking/v1;parkingv1";
 
@@ -44,13 +43,13 @@ service ParkingService {
 
   // Retrieve an active reservation.
   // INVALID_ARGUMENT: Invalid reservation ID.
-  // NOT_FOUND: Reservation is missing or expired.
+  // NOT_FOUND: Reservation does not exist.
   rpc GetReservation(GetReservationRequest)
       returns (GetReservationResponse);
 
   // Cancel an active reservation and release its parking space.
   // INVALID_ARGUMENT: Invalid reservation ID.
-  // NOT_FOUND: Reservation is missing or expired.
+  // NOT_FOUND: Reservation does not exist.
   rpc CancelReservation(CancelReservationRequest)
       returns (CancelReservationResponse);
 
@@ -87,14 +86,6 @@ message Reservation {
   string space_id = 2;
   string license_plate = 3;
   bool has_accessible_permit = 4;
-
-  // Field numbers and names from the previous string
-  // representation are reserved.
-  reserved 5, 6;
-  reserved "created_at", "expires_at";
-
-  google.protobuf.Timestamp creation_time = 7;
-  google.protobuf.Timestamp expiration_time = 8;
 }
 
 message ParkingStats {

@@ -62,7 +62,6 @@ func TestStartupFromSnapshot(t *testing.T) {
 	// Command 14: verify reservation counter continuation.
 	created := submit(t, e, cmd(t, `
 		create_reservations {
-			creation_time { seconds: 1800000000 }
 
 			reservations {
 				license_plate: "1111111"

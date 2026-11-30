@@ -1,10 +1,7 @@
 package grpcsvc
 
 import (
-	"time"
-
 	parkingv1 "github.com/ayan-maha/ParkingSystem/gen/parking/v1"
-	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 // Convert a list-spaces RPC request into a read command.
@@ -86,14 +83,11 @@ func editSpaceCommand(
 }
 
 // Convert an individual or group reservation into ONE command.
-// The timestamp is supplied externally.
 func createReservationsCommand(
 	req *parkingv1.CreateReservationsRequest,
-	now time.Time,
 ) *parkingv1.Command {
 
 	input := &parkingv1.CreateReservationsCommand{
-		CreationTime: timestamppb.New(now),
 		Reservations: make(
 			[]*parkingv1.ReservationCommandInput,
 			0,
@@ -169,21 +163,6 @@ func getParkingStatsCommand(
 	return &parkingv1.Command{
 		Kind: &parkingv1.Command_GetParkingStats{
 			GetParkingStats: &parkingv1.GetParkingStatsCommand{},
-		},
-	}
-}
-
-// Construct an internal expiration command.
-// No clock is consulted inside the state machine.
-func expireReservationsCommand(
-	cutoff time.Time,
-) *parkingv1.Command {
-
-	return &parkingv1.Command{
-		Kind: &parkingv1.Command_ExpireReservations{
-			ExpireReservations: &parkingv1.ExpireReservationsCommand{
-				CutoffTime: timestamppb.New(cutoff),
-			},
 		},
 	}
 }

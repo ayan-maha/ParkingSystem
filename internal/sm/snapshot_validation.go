@@ -94,18 +94,6 @@ func ValidateSnapshot(snapshot *parkingv1.Snapshot) error {
 			return fmt.Errorf("missing accessible permit in %s", id)
 		}
 
-		if !validTimestamp(r.GetCreationTime()) ||
-			!validTimestamp(r.GetExpirationTime()) {
-
-			return fmt.Errorf("invalid timestamps in %s", id)
-		}
-
-		expectedExpiration :=
-			r.GetCreationTime().AsTime().Add(reservationDuration)
-
-		if !r.GetExpirationTime().AsTime().Equal(expectedExpiration) {
-			return fmt.Errorf("invalid reservation duration in %s", id)
-		}
 	}
 
 	return nil

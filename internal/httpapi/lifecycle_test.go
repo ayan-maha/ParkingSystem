@@ -115,8 +115,6 @@ func TestRESTLifecycle(t *testing.T) {
 		ReservationId string
 		SpaceId       string
 		LicensePlate  string
-		CreatedAt     time.Time
-		ExpiresAt     time.Time
 	}
 
 	if err := json.Unmarshal(
@@ -127,10 +125,7 @@ func TestRESTLifecycle(t *testing.T) {
 
 	if reservation.ReservationId != "R0001" ||
 		reservation.SpaceId != "P01" ||
-		reservation.LicensePlate != "1234567" ||
-		reservation.CreatedAt.IsZero() ||
-		reservation.ExpiresAt.Sub(reservation.CreatedAt) !=
-			30*time.Minute {
+		reservation.LicensePlate != "1234567" {
 		t.Fatal("incorrect reservation response")
 	}
 

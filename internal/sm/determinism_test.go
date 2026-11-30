@@ -27,7 +27,6 @@ func TestDeterministicReplay(t *testing.T) {
 			create { type: SPACE_TYPE_ACCESSIBLE }
 		}`,
 		`create_reservations {
-			creation_time { seconds: 1800000000 }
 			reservations {
 				license_plate: "1111111"
 			}
@@ -41,18 +40,13 @@ func TestDeterministicReplay(t *testing.T) {
 			reservation_id: "R0001"
 		}`,
 		`create_reservations {
-			creation_time { seconds: 1800000100 }
 			reservations {
 				license_plate: "3333333"
 			}
 		}`,
-		`expire_reservations {
-			cutoff_time { seconds: 1800001800 }
-		}`,
+		`cancel_reservation { reservation_id: "R0002" }`,
 		`get_parking_stats {}`,
-		`expire_reservations {
-			cutoff_time { seconds: 1800001900 }
-		}`,
+		`cancel_reservation { reservation_id: "R0003" }`,
 		`list_spaces {}`,
 	}
 

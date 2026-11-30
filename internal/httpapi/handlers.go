@@ -289,25 +289,10 @@ func parkingSpaceFromProto(
 func reservationFromProto(
 	r *parkingv1.Reservation,
 ) (rest.Reservation, error) {
-
 	if r == nil {
 		return rest.Reservation{}, status.Error(
-			codes.Internal, "missing reservation in RPC response",
-		)
-	}
-
-	createdAt := r.GetCreationTime()
-	expiresAt := r.GetExpirationTime()
-
-	if err := createdAt.CheckValid(); err != nil {
-		return rest.Reservation{}, status.Error(
-			codes.Internal, "invalid reservation creation timestamp",
-		)
-	}
-
-	if err := expiresAt.CheckValid(); err != nil {
-		return rest.Reservation{}, status.Error(
-			codes.Internal, "invalid reservation expiration timestamp",
+			codes.Internal,
+			"missing reservation in RPC response",
 		)
 	}
 
@@ -316,12 +301,9 @@ func reservationFromProto(
 		SpaceId:             r.GetSpaceId(),
 		LicensePlate:        r.GetLicensePlate(),
 		HasAccessiblePermit: r.GetHasAccessiblePermit(),
-		CreatedAt:           createdAt.AsTime(),
-		ExpiresAt:           expiresAt.AsTime(),
 	}, nil
 }
 
-// Convert a REST reservation request into a shared RPC input.
 func reservationInputFromREST(
 	input rest.CreateReservationRequest,
 ) *parkingv1.ReservationInput {

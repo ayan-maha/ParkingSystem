@@ -92,16 +92,6 @@ func Execute(
 			kind.GetParkingStats,
 		)
 
-	case *parkingv1.Command_ExpireReservations:
-		if kind == nil {
-			return invalid("expiration command is required")
-		}
-
-		return executeExpireReservations(
-			state,
-			kind.ExpireReservations,
-		)
-
 	default:
 		return invalid("unknown or missing command kind")
 	}

@@ -87,7 +87,6 @@ func TestSameAsExecute(t *testing.T) {
 			space_id: "P01"
 		}`,
 		`create_reservations {
-			creation_time { seconds: 1800000000 }
 
 			reservations {
 				license_plate: "1111111"
@@ -95,7 +94,6 @@ func TestSameAsExecute(t *testing.T) {
 			}
 		}`,
 		`create_reservations {
-			creation_time { seconds: 1800000000 }
 
 			reservations {
 				license_plate: "2222222"
@@ -118,15 +116,12 @@ func TestSameAsExecute(t *testing.T) {
 			reservation_id: "R0001"
 		}`,
 		`create_reservations {
-			creation_time { seconds: 1800000000 }
 
 			reservations {
 				license_plate: "4444444"
 			}
 		}`,
-		`expire_reservations {
-			cutoff_time { seconds: 1800001800 }
-		}`,
+		`cancel_reservation { reservation_id: "R0002" }`,
 		`get_parking_stats {}`,
 		`list_spaces {}`,
 	}
@@ -244,9 +239,6 @@ func TestConcurrentDoubleBooking(t *testing.T) {
 	for i := range commands {
 		commands[i] = cmd(t, fmt.Sprintf(`
 			create_reservations {
-				creation_time {
-					seconds: 1800000000
-				}
 
 				reservations {
 					license_plate: "CAR%d"
